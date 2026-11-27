@@ -1,0 +1,20 @@
+{
+    "name": "TableroSimulador.Editor",
+    "rootNamespace": "TableroSimulador.Editor",
+    "references": [
+        "TableroSimulador.Domain",
+        "TableroSimulador.Presentation",
+        "Unity.XR.Interaction.Toolkit"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}
