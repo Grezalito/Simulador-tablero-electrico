@@ -78,7 +78,8 @@ namespace TableroSimulador.Domain.Models
             PuntajeInicial = puntajeInicial;
             PuntajeFinal = puntajeFinal;
             PuntajeMinimoAprobacion = puntajeMinimoAprobacion;
-            EsAprobado = estadoFinal == EstadoSimulacion.CompletadaConExito && puntajeFinal >= puntajeMinimoAprobacion;
+            EsAprobado = (estadoFinal == EstadoSimulacion.CompletadaConExito || estadoFinal == EstadoSimulacion.DetenidaPorCondicionInsegura)
+                && puntajeFinal >= puntajeMinimoAprobacion;
             PasosCompletados = new ReadOnlyCollection<ReglaDeOro>(new List<ReglaDeOro>(pasosCompletados));
             FasesVerificadas = new ReadOnlyCollection<FaseElectrica>(new List<FaseElectrica>(fasesVerificadas));
             Infracciones = new ReadOnlyCollection<RegistroInfraccion>(new List<RegistroInfraccion>(infracciones));

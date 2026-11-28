@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using TableroSimulador.Domain.Config;
 using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Models;
 
@@ -50,6 +51,15 @@ namespace TableroSimulador.Domain.Interfaces
         /// <summary>Información del accidente ocurrido, o null si no hubo accidente.</summary>
         RegistroAccidente? AccidenteOcurrido { get; }
 
+        /// <summary>Modo de entrenamiento configurado para esta sesión (Guiado o Evaluación).</summary>
+        ModoSimulacion ModoActual { get; }
+
+        /// <summary>Escenario eléctrico activo en la simulación (Estándar o con falla oculta).</summary>
+        ConfiguracionEscenario EscenarioActual { get; }
+
+        /// <summary>Indica si el operador ya detectó una condición insegura por retorno inesperado de tensión.</summary>
+        bool CondicionInseguraDetectada { get; }
+
         /// <summary>Se dispara cuando se completa satisfactoriamente una de las 5 Reglas de Oro.</summary>
         event Action<ReglaDeOro>? OnPasoCompletado;
 
@@ -64,6 +74,12 @@ namespace TableroSimulador.Domain.Interfaces
 
         /// <summary>Se dispara al finalizar la simulación (tanto por éxito como por accidente fatal).</summary>
         event Action<ResultadoEvaluacion>? OnSimulacionFinalizada;
+
+        /// <summary>Se dispara cuando se detecta retorno de tensión inesperado en un escenario de falla con seccionador abierto.</summary>
+        event Action<ResultadoVerificacionFase>? OnTensionDetectadaEnFalla;
+
+        /// <summary>Se dispara cuando el operador reporta la condición insegura y detiene la maniobra a tiempo.</summary>
+        event Action<string>? OnCondicionInseguraReportada;
 
         /// <summary>Inicia la simulación pasando del estado NoIniciada a EnProgreso.</summary>
         void IniciarSimulacion();
@@ -91,6 +107,11 @@ namespace TableroSimulador.Domain.Interfaces
         /// Si no se completó hasta la Regla 4 inclusive, provoca un accidente fatal inmediato.
         /// </summary>
         ResultadoAccion InteractuarConBarras();
+
+        /// <summary>
+        /// Reporta una condición insegura detectada (por ejemplo retorno inesperado de tensión) y detiene la maniobra de forma segura.
+        /// </summary>
+        ResultadoAccion ReportarCondicionInseguraYDetener(string? observacion = null);
 
         /// <summary>Genera una instantánea inmutable de la evaluación actual o final de la simulación.</summary>
         ResultadoEvaluacion ObtenerEvaluacion();

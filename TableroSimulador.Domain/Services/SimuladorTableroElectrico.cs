@@ -18,6 +18,8 @@ namespace TableroSimulador.Domain.Services
 
         private readonly ConfiguracionEvaluacion _configuracion;
         private readonly IProveedorTiempo _proveedorTiempo;
+        private readonly ConfiguracionEscenario _escenario;
+        private readonly ModoSimulacion _modo;
         private readonly List<ReglaDeOro> _pasosCompletados;
         private readonly HashSet<ReglaDeOro> _pasosCompletadosSet;
         private readonly List<FaseElectrica> _fasesVerificadas;
@@ -27,6 +29,7 @@ namespace TableroSimulador.Domain.Services
         private EstadoSimulacion _estadoActual;
         private int _puntajeActual;
         private RegistroAccidente? _accidenteOcurrido;
+        private bool _condicionInseguraDetectada;
 
         /// <inheritdoc />
         public EstadoSimulacion EstadoActual
@@ -73,7 +76,11 @@ namespace TableroSimulador.Domain.Services
         /// <inheritdoc />
         public bool HayTensionEnBarras
         {
-            get { return !SeccionadorAbierto; }
+            get
+            {
+                return !SeccionadorAbierto
+                    || (_escenario.Tipo == TipoEscenario.FallaRetornoTension && _escenario.FaseConRetorno.HasValue);
+            }
         }
 
         /// <inheritdoc />
@@ -140,6 +147,24 @@ namespace TableroSimulador.Domain.Services
         }
 
         /// <inheritdoc />
+        public ModoSimulacion ModoActual
+        {
+            get { return _modo; }
+        }
+
+        /// <inheritdoc />
+        public ConfiguracionEscenario EscenarioActual
+        {
+            get { return _escenario; }
+        }
+
+        /// <inheritdoc />
+        public bool CondicionInseguraDetectada
+        {
+            get { return _condicionInseguraDetectada; }
+        }
+
+        /// <inheritdoc />
         public event Action<ReglaDeOro>? OnPasoCompletado;
 
         /// <inheritdoc />
@@ -154,15 +179,30 @@ namespace TableroSimulador.Domain.Services
         /// <inheritdoc />
         public event Action<ResultadoEvaluacion>? OnSimulacionFinalizada;
 
+        /// <inheritdoc />
+        public event Action<ResultadoVerificacionFase>? OnTensionDetectadaEnFalla;
+
+        /// <inheritdoc />
+        public event Action<string>? OnCondicionInseguraReportada;
+
         /// <summary>
-        /// Crea una nueva instancia del simulador con configuración de evaluación y proveedor de tiempo opcionales.
+        /// Crea una nueva instancia del simulador con configuración, proveedor de tiempo, escenario y modo opcionales.
         /// </summary>
         public SimuladorTableroElectrico(
             ConfiguracionEvaluacion? configuracion = null,
-            IProveedorTiempo? proveedorTiempo = null)
+            IProveedorTiempo? proveedorTiempo = null,
+            ConfiguracionEscenario? escenario = null,
+            ModoSimulacion modo = ModoSimulacion.Evaluacion)
         {
+            if (!Enum.IsDefined(typeof(ModoSimulacion), modo))
+            {
+                throw new ArgumentOutOfRangeException(nameof(modo), "El modo de simulación especificado no es válido.");
+            }
+
             _configuracion = configuracion ?? ConfiguracionEvaluacion.PorDefecto();
             _proveedorTiempo = proveedorTiempo ?? new ProveedorTiempoSistema();
+            _escenario = escenario ?? ConfiguracionEscenario.Estandar();
+            _modo = modo;
 
             _pasosCompletados = new List<ReglaDeOro>();
             _pasosCompletadosSet = new HashSet<ReglaDeOro>();
@@ -173,6 +213,7 @@ namespace TableroSimulador.Domain.Services
             _estadoActual = EstadoSimulacion.NoIniciada;
             _puntajeActual = _configuracion.PuntajeInicial;
             _accidenteOcurrido = null;
+            _condicionInseguraDetectada = false;
         }
 
         /// <inheritdoc />
@@ -199,6 +240,7 @@ namespace TableroSimulador.Domain.Services
             _estadoActual = EstadoSimulacion.NoIniciada;
             _puntajeActual = _configuracion.PuntajeInicial;
             _accidenteOcurrido = null;
+            _condicionInseguraDetectada = false;
         }
 
         /// <inheritdoc />
@@ -327,6 +369,35 @@ namespace TableroSimulador.Domain.Services
                     infraccion);
             }
 
+            // Caso 2b: Escenario de falla con retorno de tensión inesperado en esta fase (sin infracción al detectar).
+            if (_escenario.Tipo == TipoEscenario.FallaRetornoTension
+                && _escenario.FaseConRetorno.HasValue
+                && fase == _escenario.FaseConRetorno.Value)
+            {
+                _condicionInseguraDetectada = true;
+
+                string descripcionFalla = string.Format(
+                    "CONDICIÓN INSEGURA DETECTADA: presencia de tensión por retorno inesperado en fase {0} aun con seccionador abierto y bloqueado. Detenga la maniobra y reporte la condición insegura sin colocar puesta a tierra.",
+                    fase);
+
+                ResultadoVerificacionFase resultadoFalla = new ResultadoVerificacionFase(
+                    fase,
+                    true,
+                    false,
+                    false,
+                    _fasesVerificadas.Count,
+                    descripcionFalla,
+                    null);
+
+                Action<ResultadoVerificacionFase>? handlerFalla = OnTensionDetectadaEnFalla;
+                if (handlerFalla != null)
+                {
+                    handlerFalla(resultadoFalla);
+                }
+
+                return resultadoFalla;
+            }
+
             // Caso 3: Fase ya verificada anteriormente -> Infracción por acción repetida.
             if (_fasesVerificadasSet.Contains(fase))
             {
@@ -400,6 +471,21 @@ namespace TableroSimulador.Domain.Services
                     _configuracion.PenalizacionAccionRepetida);
 
                 return ResultadoAccion.ConInfraccion(infraccion);
+            }
+
+            if (_escenario.Tipo == TipoEscenario.FallaRetornoTension
+                && HayTensionEnBarras
+                && (_condicionInseguraDetectada || (SeccionadorAbierto && BloqueoColocado)))
+            {
+                string descripcionArco = string.Format(
+                    "ACCIDENTE FATAL (Arco eléctrico / Electrocución): intento de colocar puesta a tierra y en cortocircuito con retorno de tensión activo en la fase {0}.",
+                    _escenario.FaseConRetorno);
+
+                RegistroAccidente accidente = RegistrarAccidenteFatal(
+                    ReglaDeOro.VerificarAusenciaTension,
+                    descripcionArco);
+
+                return ResultadoAccion.ConAccidente(accidente);
             }
 
             if (!AusenciaTensionVerificada)
@@ -490,29 +576,7 @@ namespace TableroSimulador.Domain.Services
                     "ACCIDENTE FATAL (Electrocución / Arco eléctrico): contacto con las barras colectoras sin completar hasta la Regla 4 inclusive. Regla pendiente crítica: {0}.",
                     reglaFaltante);
 
-                RegistroAccidente accidente = new RegistroAccidente(
-                    _proveedorTiempo.UtcNow,
-                    TipoAccidente.ElectrocucionOArcoElectrico,
-                    reglaFaltante,
-                    descripcion);
-
-                _accidenteOcurrido = accidente;
-                _estadoActual = EstadoSimulacion.FallidaPorAccidente;
-                _puntajeActual = 0;
-
-                Action<RegistroAccidente>? handlerAccidente = OnAccidenteOcurrido;
-                if (handlerAccidente != null)
-                {
-                    handlerAccidente(accidente);
-                }
-
-                ResultadoEvaluacion evaluacionFinal = ObtenerEvaluacion();
-                Action<ResultadoEvaluacion>? handlerFinalizada = OnSimulacionFinalizada;
-                if (handlerFinalizada != null)
-                {
-                    handlerFinalizada(evaluacionFinal);
-                }
-
+                RegistroAccidente accidente = RegistrarAccidenteFatal(reglaFaltante, descripcion);
                 return ResultadoAccion.ConAccidente(accidente);
             }
 
@@ -524,6 +588,51 @@ namespace TableroSimulador.Domain.Services
                 _configuracion.PenalizacionErrorSecuencia);
 
             return ResultadoAccion.ConInfraccion(infraccion);
+        }
+
+        /// <inheritdoc />
+        public ResultadoAccion ReportarCondicionInseguraYDetener(string? observacion = null)
+        {
+            ResultadoAccion? bloqueo = VerificarEstadoEnProgresoParaAccion();
+            if (bloqueo != null)
+            {
+                return bloqueo;
+            }
+
+            if (!_condicionInseguraDetectada)
+            {
+                ReglaDeOro reglaRelacionada = ProximaReglaEsperada ?? ReglaDeOro.VerificarAusenciaTension;
+                RegistroInfraccion infraccion = RegistrarInfraccion(
+                    reglaRelacionada,
+                    TipoInfraccion.AccionFueraDeOrden,
+                    "Reporte improcedente: no se ha detectado ninguna condición insegura de retorno de tensión en las fases verificadas.",
+                    _configuracion.PenalizacionErrorSecuencia);
+
+                return ResultadoAccion.ConInfraccion(infraccion);
+            }
+
+            _estadoActual = EstadoSimulacion.DetenidaPorCondicionInsegura;
+
+            string detalle = observacion != null && !string.IsNullOrWhiteSpace(observacion)
+                ? observacion.Trim()
+                : string.Format(
+                    "Condición insegura reportada y maniobra detenida a tiempo: retorno de tensión en fase {0}.",
+                    _escenario.FaseConRetorno);
+
+            Action<string>? handlerReporte = OnCondicionInseguraReportada;
+            if (handlerReporte != null)
+            {
+                handlerReporte(detalle);
+            }
+
+            ResultadoEvaluacion evaluacionFinal = ObtenerEvaluacion();
+            Action<ResultadoEvaluacion>? handlerFinalizada = OnSimulacionFinalizada;
+            if (handlerFinalizada != null)
+            {
+                handlerFinalizada(evaluacionFinal);
+            }
+
+            return ResultadoAccion.Satisfactorio(detalle);
         }
 
         /// <inheritdoc />
@@ -564,6 +673,8 @@ namespace TableroSimulador.Domain.Services
                     return "Acción bloqueada: la simulación ya fue completada con éxito.";
                 case EstadoSimulacion.FallidaPorAccidente:
                     return "Acción bloqueada: la simulación finalizó por un accidente eléctrico fatal.";
+                case EstadoSimulacion.DetenidaPorCondicionInsegura:
+                    return "Acción bloqueada: la simulación finalizó de forma segura por reporte de condición insegura.";
                 default:
                     return "Acción bloqueada por el estado actual de la simulación.";
             }
@@ -604,6 +715,34 @@ namespace TableroSimulador.Domain.Services
             }
 
             return infraccion;
+        }
+
+        private RegistroAccidente RegistrarAccidenteFatal(ReglaDeOro reglaFaltante, string descripcion)
+        {
+            RegistroAccidente accidente = new RegistroAccidente(
+                _proveedorTiempo.UtcNow,
+                TipoAccidente.ElectrocucionOArcoElectrico,
+                reglaFaltante,
+                descripcion);
+
+            _accidenteOcurrido = accidente;
+            _estadoActual = EstadoSimulacion.FallidaPorAccidente;
+            _puntajeActual = 0;
+
+            Action<RegistroAccidente>? handlerAccidente = OnAccidenteOcurrido;
+            if (handlerAccidente != null)
+            {
+                handlerAccidente(accidente);
+            }
+
+            ResultadoEvaluacion evaluacionFinal = ObtenerEvaluacion();
+            Action<ResultadoEvaluacion>? handlerFinalizada = OnSimulacionFinalizada;
+            if (handlerFinalizada != null)
+            {
+                handlerFinalizada(evaluacionFinal);
+            }
+
+            return accidente;
         }
 
         private ReglaDeOro ObtenerPrimeraReglaPendienteHastaRegla4()
@@ -659,6 +798,29 @@ namespace TableroSimulador.Domain.Services
 
                     return string.Format(
                         "APROBADO CON OBSERVACIONES: completó las 5 Reglas de Oro con {0} infracción(es) (puntaje: {1}/{2}).",
+                        _infracciones.Count,
+                        puntajeFinal,
+                        _configuracion.PuntajeInicial);
+                case EstadoSimulacion.DetenidaPorCondicionInsegura:
+                    if (puntajeFinal < _configuracion.PuntajeMinimoAprobacion)
+                    {
+                        return string.Format(
+                            "NO APROBADO: reportó la condición insegura y detuvo la maniobra, pero el puntaje final ({0}) es inferior al mínimo requerido ({1}) debido a {2} infracción(es).",
+                            puntajeFinal,
+                            _configuracion.PuntajeMinimoAprobacion,
+                            _infracciones.Count);
+                    }
+
+                    if (_infracciones.Count == 0)
+                    {
+                        return string.Format(
+                            "APROBADO POR DETECCIÓN DE CONDICIÓN INSEGURA: identificó el retorno de tensión y detuvo la maniobra a tiempo sin infracciones (puntaje: {0}/{1}).",
+                            puntajeFinal,
+                            _configuracion.PuntajeInicial);
+                    }
+
+                    return string.Format(
+                        "APROBADO CON OBSERVACIONES POR DETECCIÓN DE CONDICIÓN INSEGURA: identificó la condición insegura con {0} infracción(es) previa(s) (puntaje: {1}/{2}).",
                         _infracciones.Count,
                         puntajeFinal,
                         _configuracion.PuntajeInicial);
