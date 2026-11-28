@@ -5,7 +5,8 @@
         "TableroSimulador.Domain",
         "Unity.XR.Interaction.Toolkit",
         "Unity.InputSystem",
-        "UnityEngine.UI"
+        "UnityEngine.UI",
+        "Unity.XR.CoreUtils"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],

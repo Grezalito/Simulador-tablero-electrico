@@ -57,6 +57,10 @@ namespace TableroSimulador.Presentation
         [SerializeField] private Button _reportar = null!;
         [SerializeField] private Button _reiniciar = null!;
         [SerializeField] private Text _textoReportar = null!;
+        [SerializeField] private AudioFeedbackTablero? _audioFeedback;
+        [SerializeField] private Button? _botonAudio;
+        [SerializeField] private Text? _textoAudio;
+        [SerializeField] private Image? _flashAccidente;
         [Header("Debriefing")]
         [SerializeField] private Image _bannerVeredicto = null!;
         [SerializeField] private Text _veredicto = null!;
@@ -77,6 +81,8 @@ namespace TableroSimulador.Presentation
             _reiniciar.onClick.AddListener(Reiniciar);
             _abrirCarpeta.onClick.AddListener(AbrirCarpeta);
             _nuevaSesion.onClick.AddListener(NuevaSesion);
+            if (_botonAudio != null) _botonAudio.onClick.AddListener(AlternarAudio);
+            if (_audioFeedback != null) _audioFeedback.OnAudioEstadoCambiado += ActualizarBotonAudio;
             _controlador.OnSimulacionReiniciada += MostrarEnVivo;
             _controlador.OnEstadoActualizado += ActualizarEstado;
             _controlador.OnPasoCompletado += MostrarPaso;
@@ -86,6 +92,7 @@ namespace TableroSimulador.Presentation
             _controlador.OnAyudaMostrada += MostrarAyuda;
             _controlador.OnAyudaBloqueada += MostrarAyudaBloqueada;
             _controlador.OnReporteTelemetriaGenerado += MostrarCierre;
+            ActualizarBotonAudio(_audioFeedback == null || _audioFeedback.AudioActivo);
             if (_controlador.UltimoReporte != null) MostrarCierre(_controlador.UltimoReporte, _controlador.UltimaRutaJson);
             else if (_controlador.SesionActiva) MostrarEnVivo();
             else MostrarPantalla(_pantallaInicio);
@@ -99,6 +106,8 @@ namespace TableroSimulador.Presentation
             _reiniciar.onClick.RemoveListener(Reiniciar);
             _abrirCarpeta.onClick.RemoveListener(AbrirCarpeta);
             _nuevaSesion.onClick.RemoveListener(NuevaSesion);
+            if (_botonAudio != null) _botonAudio.onClick.RemoveListener(AlternarAudio);
+            if (_audioFeedback != null) _audioFeedback.OnAudioEstadoCambiado -= ActualizarBotonAudio;
             _controlador.OnSimulacionReiniciada -= MostrarEnVivo;
             _controlador.OnEstadoActualizado -= ActualizarEstado;
             _controlador.OnPasoCompletado -= MostrarPaso;
@@ -142,12 +151,27 @@ namespace TableroSimulador.Presentation
         private void PedirAyuda() { _controlador.SolicitarAyuda(); }
         private void Reportar() { _controlador.EjecutarReporteCondicionInsegura(); }
         private void Reiniciar() { if (_controlador.SesionActiva) _controlador.ReiniciarSimulacion(); }
+        private void AlternarAudio() { _audioFeedback?.AlternarAudio(); }
         private void AbrirCarpeta() { _controlador.AbrirCarpetaTelemetria(); }
         private void NuevaSesion()
         {
             _controlador.PrepararNuevaSesion();
             _tarjetaAyuda.SetActive(false);
+            if (_flashAccidente != null) _flashAccidente.gameObject.SetActive(false);
             MostrarPantalla(_pantallaInicio);
+        }
+
+        private void ActualizarBotonAudio(bool activo)
+        {
+            if (_textoAudio != null)
+            {
+                _textoAudio.text = activo ? "Audio: ON [M]" : "Audio: OFF [M]";
+                _textoAudio.color = activo ? EstiloHud.Texto : EstiloHud.Secundario;
+            }
+            if (_botonAudio != null && _botonAudio.image != null)
+            {
+                _botonAudio.image.color = activo ? EstiloHud.Control : new Color(0.11f, 0.14f, 0.19f, 1f);
+            }
         }
 
         private void MostrarPantalla(GameObject pantalla)
@@ -163,6 +187,7 @@ namespace TableroSimulador.Presentation
             MostrarPantalla(_pantallaEnVivo);
             _reglaAyudaVisible = null;
             _tarjetaAyuda.SetActive(false);
+            if (_flashAccidente != null) _flashAccidente.gameObject.SetActive(false);
             _ultimoSegundo = -1;
             _cronometro.text = "TIEMPO  00:00";
             MostrarFeedback("Sesión iniciada. Ejecutá las 5 Reglas de Oro en orden; clic izquierdo para operar.", EstiloHud.Acento);

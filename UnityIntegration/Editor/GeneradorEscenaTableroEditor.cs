@@ -9,6 +9,8 @@ using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
 using UnityEngine.InputSystem.UI;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 using UnityEngine.XR.Interaction.Toolkit;
@@ -17,13 +19,12 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 namespace TableroSimulador.Editor
 {
     /// <summary>
-    /// Generador automático de escena Greybox 3D en Unity 6 (URP + XRI 3.x + New Input System)
-    /// para probar el simulador de las 5 Reglas de Oro tanto en escritorio como en Meta Quest.
+    /// Generador automático idempotente de la escena industrial 3D en Unity 6 (URP + XRI 3.x + New Input System)
+    /// conforme a normativa argentina (AEA 90364 / IRAM 2183 / IRAM 10005 / Ley 19.587).
     /// </summary>
     public static class GeneradorEscenaTableroEditor
     {
         private const string NombreRaizEscena = "TableroSimulador_Escena";
-        private const string CarpetaMateriales = "Assets/_Project/Materials/TableroGreybox";
 
         [MenuItem("Simulador/Construir Escena Tablero Greybox")]
         public static void ConstruirEscenaTableroGreybox()
@@ -42,21 +43,7 @@ namespace TableroSimulador.Editor
                     Undo.DestroyObjectImmediate(raizExistente);
             }
 
-            AsegurarCarpetaMateriales();
-
-            // Paleta de materiales URP reutilizables (con _EMISSION habilitado para resaltado sin instanciar materiales).
-            Material matPiso = ObtenerOCrearMaterialUrp("Mat_PisoTaller", new Color(0.22f, 0.23f, 0.25f, 1f), 0.1f, 0.25f);
-            Material matGabinete = ObtenerOCrearMaterialUrp("Mat_GabineteAcero", new Color(0.32f, 0.36f, 0.40f, 1f), 0.45f, 0.35f);
-            Material matSoporte = ObtenerOCrearMaterialUrp("Mat_SoporteMetal", new Color(0.50f, 0.53f, 0.56f, 1f), 0.6f, 0.45f);
-            Material matPalanca = ObtenerOCrearMaterialUrp("Mat_SeccionadorRojo", new Color(0.80f, 0.14f, 0.14f, 1f), 0.15f, 0.5f);
-            Material matCandado = ObtenerOCrearMaterialUrp("Mat_CandadoAmarillo", new Color(0.95f, 0.78f, 0.10f, 1f), 0.3f, 0.5f);
-            Material matTarjeta = ObtenerOCrearMaterialUrp("Mat_TarjetaBloqueo", new Color(0.88f, 0.12f, 0.12f, 1f), 0.0f, 0.3f);
-            Material matAislante = ObtenerOCrearMaterialUrp("Mat_AislanteOscuro", new Color(0.14f, 0.14f, 0.16f, 1f), 0.0f, 0.4f);
-            Material matIndicadorFase = ObtenerOCrearMaterialUrp("Mat_IndicadorFase", new Color(0.92f, 0.72f, 0.12f, 1f), 0.1f, 0.6f);
-            Material matBarrasCobre = ObtenerOCrearMaterialUrp("Mat_BarrasCobre", new Color(0.80f, 0.44f, 0.20f, 1f), 0.85f, 0.65f);
-            Material matPuestaTierra = ObtenerOCrearMaterialUrp("Mat_PuestaATierraVerde", new Color(0.15f, 0.72f, 0.24f, 1f), 0.2f, 0.45f);
-            Material matVallado = ObtenerOCrearMaterialUrp("Mat_ValladoSeguridad", new Color(0.96f, 0.76f, 0.08f, 1f), 0.1f, 0.4f);
-            Material matCartelSeguro = ObtenerOCrearMaterialUrp("Mat_CartelZonaSegura", new Color(0.10f, 0.62f, 0.26f, 1f), 0.0f, 0.35f);
+            AssetsIndustrialesGenerados assets = GeneradorAssetsIndustrialesEditor.GenerarTodo();
 
             GameObject raiz = new GameObject(NombreRaizEscena);
             Undo.RegisterCreatedObjectUndo(raiz, "Construir Escena Tablero Greybox");
@@ -64,113 +51,128 @@ namespace TableroSimulador.Editor
             // 1. XRInteractionManager (requerido por XRI 3.x)
             XRInteractionManager interactionManager = AsegurarXRInteractionManager(raiz.transform);
 
-            // 2. Iluminación direccional
+            // 2. Iluminación direccional, Post-Processing ACES/Bloom y Reflection Probe
             AsegurarIluminacion(raiz.transform);
+            ConstruirPostProcessYReflectionProbe(raiz.transform, assets.PostProcessProfile);
 
-            // 3. Controlador central + Feedback visual
+            // 3. Controlador central + Feedback visual + Ayuda + VFX + Audio
             GameObject managerObj = new GameObject("SimuladorManager");
             managerObj.transform.SetParent(raiz.transform, false);
             ExportadorTelemetriaLocal exportador = managerObj.AddComponent<ExportadorTelemetriaLocal>();
             SimuladorTableroController controlador = managerObj.AddComponent<SimuladorTableroController>();
             FeedbackVisualTablero feedbackVisual = managerObj.AddComponent<FeedbackVisualTablero>();
             ResaltadorAyudaTablero resaltador = managerObj.AddComponent<ResaltadorAyudaTablero>();
+            EfectoAccidenteTablero efectoAccidente = managerObj.AddComponent<EfectoAccidenteTablero>();
+            AudioFeedbackTablero audioFeedback = ConstruirAudioFeedback(managerObj, controlador);
 
-            // 4. Entorno y Gabinete Greybox
-            GameObject entorno = new GameObject("Entorno_TableroGreybox");
+            // 4. Sala Eléctrica Industrial + Gabinete Trifásico Multi-Pieza (380 V ~ 50 Hz)
+            GameObject entorno = new GameObject("Entorno_SalaIndustrial");
             entorno.transform.SetParent(raiz.transform, false);
 
-            CrearPrimitivaVisual(
-                "Piso_Taller",
-                PrimitiveType.Plane,
-                entorno.transform,
-                new Vector3(0f, 0f, -0.5f),
-                new Vector3(1.2f, 1f, 1.2f),
-                matPiso,
-                true);
-
-            ConstruirGabinete(entorno.transform, matGabinete);
+            ConstruirSalaElectrica(entorno.transform, assets);
+            Renderer[] pilotosCabecera = ConstruirGabineteIndustrial(entorno.transform, assets);
 
             // 5. Regla 1 - Seccionador Principal
             Transform pivotePalanca = ConstruirSeccionadorPrincipal(
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matAislante,
-                matPalanca);
+                assets);
 
-            // 6. Regla 2 - Bloqueo y Señalización (Candado + Tarjeta)
+            // 6. Regla 2 - Bloqueo y Señalización LOTO (Candado + Tarjeta)
             GameObject visualCandado = ConstruirBloqueoCandado(
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matSoporte,
-                matCandado,
-                matTarjeta);
+                assets);
 
-            // 7. Regla 3 - Puntos de Medición Trifásicos (L1, L2, L3)
+            // 7. Regla 3 - Puntos de Medición Trifásicos (IRAM 2183: L1 Marrón, L2 Negro, L3 Rojo)
             Renderer indicadorL1 = ConstruirPuntoMedicionFase(
                 "Regla3_PuntoMedicion_L1",
+                "L1",
                 TipoElementoTablero.PuntoMedicionL1,
-                new Vector3(0.05f, 1.90f, 0.16f),
+                new Vector3(-0.04f, 1.84f, 0.16f),
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matAislante,
-                matIndicadorFase);
+                assets.FaseL1Marron,
+                assets.MetalGalvanizado,
+                assets.IndicadorBorne,
+                out Transform contactoL1);
 
             Renderer indicadorL2 = ConstruirPuntoMedicionFase(
                 "Regla3_PuntoMedicion_L2",
+                "L2",
                 TipoElementoTablero.PuntoMedicionL2,
-                new Vector3(0.28f, 1.90f, 0.16f),
+                new Vector3(0.22f, 1.84f, 0.16f),
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matAislante,
-                matIndicadorFase);
+                assets.FaseL2Negro,
+                assets.MetalGalvanizado,
+                assets.IndicadorBorne,
+                out Transform contactoL2);
 
             Renderer indicadorL3 = ConstruirPuntoMedicionFase(
                 "Regla3_PuntoMedicion_L3",
+                "L3",
                 TipoElementoTablero.PuntoMedicionL3,
-                new Vector3(0.51f, 1.90f, 0.16f),
+                new Vector3(0.48f, 1.84f, 0.16f),
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matAislante,
-                matIndicadorFase);
+                assets.FaseL3Rojo,
+                assets.MetalGalvanizado,
+                assets.IndicadorBorne,
+                out Transform contactoL3);
 
-            // 8. Barras Colectoras Trifásicas (zona peligrosa hasta Regla 4 inclusive)
+            // 8. Barras Colectoras Trifásicas (cobre cepillado + aisladores epoxi + acrílico superior)
             Renderer[] renderersBarras = ConstruirBarrasColectoras(
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matBarrasCobre);
+                assets);
 
-            // 9. Regla 4 - Pinzas de Puesta a Tierra y Cortocircuito
+            // 9. Regla 4 - Barra PE Verde-Amarillo y Pinzas de Puesta a Tierra y Cortocircuito
             GameObject visualPinzas = ConstruirPuestaATierra(
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matSoporte,
-                matPuestaTierra);
+                assets);
 
-            // 10. Regla 5 - Vallado y Cartel de Delimitación de Zona Segura
+            // 10. Regla 5 - Vallado Perimetral con Cinta de Peligro y Cartel Zona Segura
             GameObject visualVallado = ConstruirValladoSeguridad(
                 entorno.transform,
                 controlador,
                 interactionManager,
-                matSoporte,
-                matVallado,
-                matCartelSeguro);
+                assets);
 
-            // 11. Cámara principal posicionada frente al tablero + DesktopMouseInteractor
+            // 11. Detector de Tensión 3D Animado + VFX de Arco Eléctrico
+            DetectorTensionVisual detectorVisual = ConstruirDetectorTensionVisual(
+                entorno.transform,
+                controlador,
+                contactoL1,
+                contactoL2,
+                contactoL3,
+                assets);
+
+            ConstruirVfxArcoElectrico(
+                entorno.transform,
+                assets,
+                out ParticleSystem psChispas,
+                out ParticleSystem psHumo,
+                out Light luzArco);
+
+            // 12. Cámara principal URP + DesktopMouseInteractor + CamaraInspeccionTablero
             Camera camaraPrincipal = AsegurarCamaraPrincipal(raiz.transform);
-            DesktopMouseInteractor mouseInteractor = camaraPrincipal.GetComponent<DesktopMouseInteractor>();
-            if (mouseInteractor == null)
-            {
-                mouseInteractor = camaraPrincipal.gameObject.AddComponent<DesktopMouseInteractor>();
-            }
+            DesktopMouseInteractor mouseInteractor = ObtenerOAgregar<DesktopMouseInteractor>(camaraPrincipal.gameObject);
+            CamaraInspeccionTablero camaraInspeccion = ObtenerOAgregar<CamaraInspeccionTablero>(camaraPrincipal.gameObject);
 
-            // 12. Conectar todas las referencias serializadas en el Inspector mediante SerializedObject
+            // 13. EventSystem y HUD uGUI (conservar AsegurarEventSystem intacto)
+            AsegurarEventSystem(raiz.transform);
+            ConstruirHud(raiz.transform, controlador, audioFeedback, out Image flashAccidente);
+
+            // 14. Cablear todas las referencias serializadas
             ConectarReferenciasControlador(controlador, feedbackVisual, exportador);
             ConectarReferenciasFeedbackVisual(
                 feedbackVisual,
@@ -182,26 +184,43 @@ namespace TableroSimulador.Editor
                 indicadorL1,
                 indicadorL2,
                 indicadorL3,
+                pilotosCabecera[0],
+                pilotosCabecera[1],
+                pilotosCabecera[2],
                 renderersBarras);
-            ConectarReferenciasDesktopInteractor(mouseInteractor, camaraPrincipal, controlador);
+            ConectarReferenciasDesktopInteractor(mouseInteractor, camaraPrincipal, controlador, audioFeedback);
+            ConectarReferenciasCamaraInspeccion(camaraInspeccion, controlador);
+            ConectarReferenciasEfectoAccidente(
+                efectoAccidente,
+                controlador,
+                psChispas,
+                psHumo,
+                luzArco,
+                camaraPrincipal.transform,
+                flashAccidente);
+            ConectarReferenciasDetector(detectorVisual);
+
             SerializedObject ayudaSerializada = new SerializedObject(resaltador);
             ayudaSerializada.FindProperty("_controlador").objectReferenceValue = controlador;
-            AsignarArrayReferencias(ayudaSerializada, "_elementos",
+            AsignarArrayReferencias(
+                ayudaSerializada,
+                "_elementos",
                 raiz.GetComponentsInChildren<ElementoTableroInteractuable>(true));
             ayudaSerializada.ApplyModifiedPropertiesWithoutUndo();
-
-            // 13. Briefing, HUD en vivo y debriefing con entrada uGUI del New Input System.
-            AsegurarEventSystem(raiz.transform);
-            ConstruirHud(raiz.transform, controlador);
 
             AssetDatabase.SaveAssets();
             EditorSceneManager.MarkSceneDirty(SceneManager.GetActiveScene());
             Selection.activeGameObject = raiz;
 
             Debug.Log(
-                "[GeneradorEscenaTableroEditor] Escena Greybox construida con éxito. " +
-                "En Play Mode (escritorio): clic izquierdo para interactuar, tecla 'R' para reiniciar. " +
-                "En VR (Meta Quest): todos los elementos incluyen XRSimpleInteractable conectado a XRInteractionManager.");
+                "[GeneradorEscenaTableroEditor] Escena Industrial URP (Normativa AR 380V~50Hz) construida con éxito. " +
+                "Controles Desktop: clic izq. operar, clic der. orbitar, rueda zoom, V centrar, H ayuda, M audio, R reiniciar.");
+        }
+
+        private static T ObtenerOAgregar<T>(GameObject objetivo) where T : Component
+        {
+            T? existente = objetivo.GetComponent<T>();
+            return existente != null ? existente : objetivo.AddComponent<T>();
         }
 
         private static XRInteractionManager AsegurarXRInteractionManager(Transform padre)
@@ -233,13 +252,36 @@ namespace TableroSimulador.Editor
 
             GameObject luzObj = new GameObject("Directional Light");
             luzObj.transform.SetParent(padre, false);
-            luzObj.transform.rotation = Quaternion.Euler(45f, -30f, 0f);
+            luzObj.transform.rotation = Quaternion.Euler(42f, -26f, 0f);
 
             Light luz = luzObj.AddComponent<Light>();
             luz.type = LightType.Directional;
-            luz.intensity = 1.25f;
-            luz.color = new Color(1f, 0.97f, 0.92f, 1f);
+            luz.intensity = 1.05f;
+            luz.color = new Color(1f, 0.96f, 0.91f, 1f);
             luz.shadows = LightShadows.Soft;
+        }
+
+        private static void ConstruirPostProcessYReflectionProbe(Transform padre, VolumeProfile profile)
+        {
+            GameObject volumeObj = new GameObject("PostProcess_GlobalVolume");
+            volumeObj.transform.SetParent(padre, false);
+            Volume volume = volumeObj.AddComponent<Volume>();
+            volume.isGlobal = true;
+            volume.priority = 1f;
+            volume.sharedProfile = profile;
+
+            GameObject probeObj = new GameObject("ReflectionProbe_Tablero");
+            probeObj.transform.SetParent(padre, false);
+            probeObj.transform.localPosition = new Vector3(0f, 1.45f, -0.75f);
+            ReflectionProbe probe = probeObj.AddComponent<ReflectionProbe>();
+            probe.mode = ReflectionProbeMode.Realtime;
+            probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
+            probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            probe.boxProjection = true;
+            probe.size = new Vector3(7f, 4.2f, 5f);
+            probe.center = Vector3.zero;
+            probe.intensity = 0.85f;
+            probe.resolution = 256;
         }
 
         private static Camera AsegurarCamaraPrincipal(Transform padre)
@@ -259,10 +301,14 @@ namespace TableroSimulador.Editor
                 camObj.AddComponent<AudioListener>();
             }
 
-            camara.transform.position = new Vector3(0f, 1.52f, -2.25f);
-            camara.transform.LookAt(new Vector3(0f, 1.40f, 0.15f));
+            camara.transform.position = new Vector3(0f, 1.58f, -2.23f);
+            camara.transform.LookAt(new Vector3(0f, 1.38f, 0.14f));
             camara.nearClipPlane = 0.05f;
             camara.farClipPlane = 100f;
+            camara.fieldOfView = 58f;
+
+            UniversalAdditionalCameraData camData = ObtenerOAgregar<UniversalAdditionalCameraData>(camara.gameObject);
+            camData.renderPostProcessing = true;
 
             return camara;
         }
@@ -383,7 +429,11 @@ namespace TableroSimulador.Editor
             serializado.FindProperty(propiedad).objectReferenceValue = referencia;
         }
 
-        private static void ConstruirHud(Transform padre, SimuladorTableroController controlador)
+        private static void ConstruirHud(
+            Transform padre,
+            SimuladorTableroController controlador,
+            AudioFeedbackTablero audioFeedback,
+            out Image flashAccidente)
         {
             RectTransform rect = CrearRect("Canvas_SimuladorHUD", padre, 0, 0, 0, 0);
             rect.gameObject.SetActive(false);
@@ -397,8 +447,16 @@ namespace TableroSimulador.Editor
             escala.matchWidthOrHeight = 0.5f;
             rect.gameObject.AddComponent<GraphicRaycaster>();
             SimuladorHudController hud = rect.gameObject.AddComponent<SimuladorHudController>();
+
+            flashAccidente = CrearImagen("Flash_Accidente", rect, 0, 0, 0, 0, new Color(0.85f, 0.94f, 1f, 0f));
+            EstirarRect(flashAccidente.rectTransform);
+            flashAccidente.raycastTarget = false;
+            flashAccidente.gameObject.SetActive(false);
+
             SerializedObject serialized = new SerializedObject(hud);
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_audioFeedback").objectReferenceValue = audioFeedback;
+            serialized.FindProperty("_flashAccidente").objectReferenceValue = flashAccidente;
             ConstruirPantallaInicio(rect, serialized);
             ConstruirPantallaEnVivo(rect, serialized);
             ConstruirPantallaCierre(rect, serialized);
@@ -416,7 +474,9 @@ namespace TableroSimulador.Editor
             Transform padre = tarjeta.transform;
             Text titulo = CrearTexto("Titulo", padre, "5 REGLAS DE ORO", 48, 40, 944, 56, 40, EstiloHud.Acento);
             titulo.fontStyle = FontStyle.Bold;
-            CrearTexto("Subtitulo", padre, "SIMULADOR DE SEGURIDAD ELÉCTRICA\nIdentificá tu sesión y prepará la maniobra sobre el tablero trifásico.",
+            CrearTexto("Subtitulo", padre,
+                "SIMULADOR DE SEGURIDAD ELÉCTRICA · BAJA TENSIÓN (" + PerfilNormativoArgentina.TensionNominal + ")\n" +
+                "Identificá tu sesión y prepará la maniobra sobre el tablero trifásico.",
                 48, 112, 944, 72, 24, EstiloHud.Secundario);
 
             InputField nombre = CrearEntrada("Nombre", padre, "NOMBRE DEL OPERARIO", "Operario Demo", 48, 212, 456);
@@ -428,8 +488,9 @@ namespace TableroSimulador.Editor
             Dropdown escenario = CrearSelector("Escenario", padre, "ESCENARIO ELÉCTRICO", 368, 444, 624,
                 "Maniobra Estándar", "Falla de Retorno en Fase L2");
             CrearTexto("Instrucciones", padre,
-                "GUIADO · Orientación y ayuda paso a paso.\nEVALUACIÓN · Resolución autónoma; los intentos de ayuda se registran.\nOperá con clic izquierdo. Atajos durante la sesión: H ayuda / R reinicio.",
-                48, 576, 944, 112, 24, EstiloHud.Secundario);
+                "GUIADO · Orientación y ayuda paso a paso.   |   EVALUACIÓN · Resolución autónoma.\n" +
+                "Controles: Clic izq. operar · Clic der. orbitar · Rueda zoom · V centrar · H ayuda · M audio · R reinicio.",
+                48, 576, 944, 112, 23, EstiloHud.Secundario);
             Text error = CrearTexto("ErrorInicio", padre, string.Empty, 48, 704, 944, 52, 24, EstiloHud.Peligro);
             Button iniciar = CrearBoton("Iniciar", padre, "Iniciar Simulación", 48, 776, 944, 60, EstiloHud.Acento);
             iniciar.GetComponentInChildren<Text>(true).color = EstiloHud.Fondo;
@@ -453,7 +514,16 @@ namespace TableroSimulador.Editor
             Image superior = CrearImagen("Franja_Superior", pantalla, 0, 0, 0, 160, EstiloHud.Panel);
             EstirarHorizontal(superior.rectTransform, 0, 160);
             Text contexto = CrearTexto("Contexto", superior.transform, "GUIADO / Maniobra Estándar", 0, 0, 0, 48, 24);
-            EstirarHorizontal(contexto.rectTransform, 16, 48, 28, 620);
+            EstirarHorizontal(contexto.rectTransform, 16, 48, 28, 860);
+
+            Button botonAudio = CrearBoton("Boton_Audio", superior.transform, "Audio: ON [M]", 0, 0, 210, 44, EstiloHud.Control);
+            RectTransform rectAudio = (RectTransform)botonAudio.transform;
+            rectAudio.anchorMin = rectAudio.anchorMax = Vector2.one;
+            rectAudio.pivot = Vector2.one;
+            rectAudio.anchoredPosition = new Vector2(-612, -16);
+            Text textoAudio = botonAudio.GetComponentInChildren<Text>(true);
+            textoAudio.fontSize = 20;
+
             Text puntaje = CrearTexto("Puntaje", superior.transform, "PUNTAJE  100/100", 0, 0, 280, 48, 26, EstiloHud.Acento);
             puntaje.rectTransform.anchorMin = puntaje.rectTransform.anchorMax = Vector2.one;
             puntaje.rectTransform.pivot = Vector2.one;
@@ -523,6 +593,8 @@ namespace TableroSimulador.Editor
             hud.FindProperty("_reportar").objectReferenceValue = reportar;
             hud.FindProperty("_reiniciar").objectReferenceValue = reiniciar;
             hud.FindProperty("_textoReportar").objectReferenceValue = reportar.GetComponentInChildren<Text>(true);
+            hud.FindProperty("_botonAudio").objectReferenceValue = botonAudio;
+            hud.FindProperty("_textoAudio").objectReferenceValue = textoAudio;
         }
 
         private static void ConstruirPantallaCierre(Transform canvas, SerializedObject hud)
@@ -742,50 +814,205 @@ namespace TableroSimulador.Editor
                 array.GetArrayElementAtIndex(i).objectReferenceValue = referencias[i];
         }
 
-        private static void ConstruirGabinete(Transform padre, Material matGabinete)
+        private static void ConstruirSalaElectrica(Transform padre, AssetsIndustrialesGenerados assets)
+        {
+            GameObject sala = new GameObject("Sala_Electrica");
+            sala.transform.SetParent(padre, false);
+
+            // Piso hormigón industrial con collider para raycast/partículas
+            CrearPrimitivaVisual("Piso_Hormigon", PrimitiveType.Plane, sala.transform, new Vector3(0f, 0f, -0.5f), new Vector3(1.2f, 1f, 1.2f), assets.PisoHormigon, true);
+            // Alfombra dieléctrica corrugada frente al tablero
+            CrearPrimitivaVisual("Alfombra_Dielectrica", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.008f, -0.78f), new Vector3(1.96f, 0.016f, 1.10f), assets.AlfombraDielectrica, false);
+
+            // Pared trasera, zócalo de cinta de peligro, columnas laterales y techo
+            CrearPrimitivaVisual("Pared_Trasera", PrimitiveType.Cube, sala.transform, new Vector3(0f, 1.75f, 0.44f), new Vector3(6.4f, 3.5f, 0.12f), assets.ParedSala, false);
+            CrearPrimitivaVisual("Zocalo_Seguridad", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.09f, 0.37f), new Vector3(6.4f, 0.18f, 0.02f), assets.CintaPeligro, false);
+            CrearPrimitivaVisual("Columna_Izquierda", PrimitiveType.Cube, sala.transform, new Vector3(-2.95f, 1.75f, 0.34f), new Vector3(0.32f, 3.5f, 0.32f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Columna_Derecha", PrimitiveType.Cube, sala.transform, new Vector3(2.95f, 1.75f, 0.34f), new Vector3(0.32f, 3.5f, 0.32f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Techo_Sala", PrimitiveType.Cube, sala.transform, new Vector3(0f, 3.45f, -0.8f), new Vector3(6.6f, 0.12f, 4.4f), assets.ParedSala, false);
+
+            // Bandeja portacables superior y cañerías galvanizadas ingresando al gabinete
+            CrearPrimitivaVisual("Bandeja_Portacables", PrimitiveType.Cube, sala.transform, new Vector3(0f, 2.90f, 0.22f), new Vector3(3.6f, 0.06f, 0.28f), assets.MetalGalvanizado, false);
+            float[] xsCaños = { -0.42f, 0.0f, 0.42f };
+            for (int i = 0; i < xsCaños.Length; i++)
+            {
+                CrearPrimitivaVisual("Caño_Galvanizado_" + (i + 1), PrimitiveType.Cylinder, sala.transform, new Vector3(xsCaños[i], 2.62f, 0.14f), new Vector3(0.055f, 0.34f, 0.055f), assets.MetalGalvanizado, false);
+                CrearPrimitivaVisual("PrensaEstopa_" + (i + 1), PrimitiveType.Cylinder, sala.transform, new Vector3(xsCaños[i], 2.33f, 0.14f), new Vector3(0.08f, 0.03f, 0.08f), assets.AceroMarco, false);
+            }
+
+            // Cartel mural técnico de la sala eléctrica (Normativa Argentina)
+            GameObject mural = new GameObject("Cartel_Mural_Normativa");
+            mural.transform.SetParent(sala.transform, false);
+            mural.transform.localPosition = new Vector3(1.78f, 1.66f, 0.365f);
+            CrearPrimitivaVisual("Marco_Mural", PrimitiveType.Cube, mural.transform, Vector3.zero, new Vector3(1.16f, 0.88f, 0.025f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Fondo_Mural", PrimitiveType.Cube, mural.transform, new Vector3(0f, 0f, -0.01f), new Vector3(1.08f, 0.80f, 0.012f), assets.EscudoAmarillo, false);
+            CrearPlacaTextoWorldSpace(
+                "Texto_Mural",
+                mural.transform,
+                new Vector3(0f, 0f, -0.018f),
+                Vector3.zero,
+                1.04f,
+                0.76f,
+                "5 REGLAS DE ORO\n" + PerfilNormativoArgentina.TensionNominal + "\n\n" +
+                "1. Cortar todas las fuentes de tensión\n" +
+                "2. Bloquear y señalizar (LOTO)\n" +
+                "3. Verificar ausencia de tensión (L1-L2-L3)\n" +
+                "4. Puesta a tierra y en cortocircuito\n" +
+                "5. Delimitar y señalizar zona segura\n\n" +
+                PerfilNormativoArgentina.PieMural,
+                34,
+                new Color(0.08f, 0.09f, 0.11f, 1f),
+                TextAnchor.MiddleCenter);
+
+            // Luminaria industrial LED colgada arriba del tablero proyectando iluminación real
+            GameObject luminaria = new GameObject("Luminaria_LED_Industrial");
+            luminaria.transform.SetParent(sala.transform, false);
+            luminaria.transform.localPosition = new Vector3(0f, 2.98f, -0.58f);
+            CrearPrimitivaVisual("Carcasa_Luminaria", PrimitiveType.Cube, luminaria.transform, new Vector3(0f, 0.04f, 0f), new Vector3(1.45f, 0.06f, 0.20f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Tubo_LED", PrimitiveType.Cube, luminaria.transform, new Vector3(0f, -0.005f, 0f), new Vector3(1.36f, 0.03f, 0.12f), assets.TuboLedEmisivo, false);
+            CrearPrimitivaVisual("Tensor_Izq", PrimitiveType.Cylinder, luminaria.transform, new Vector3(-0.55f, 0.26f, 0f), new Vector3(0.012f, 0.22f, 0.012f), assets.MetalGalvanizado, false);
+            CrearPrimitivaVisual("Tensor_Der", PrimitiveType.Cylinder, luminaria.transform, new Vector3(0.55f, 0.26f, 0f), new Vector3(0.012f, 0.22f, 0.012f), assets.MetalGalvanizado, false);
+
+            GameObject luzSpotObj = new GameObject("Luz_Luminaria_Spot");
+            luzSpotObj.transform.SetParent(luminaria.transform, false);
+            luzSpotObj.transform.localPosition = new Vector3(0f, -0.05f, 0f);
+            luzSpotObj.transform.LookAt(new Vector3(0f, 1.35f, 0.14f));
+            Light spot = luzSpotObj.AddComponent<Light>();
+            spot.type = LightType.Spot;
+            spot.color = new Color(0.96f, 0.98f, 1f, 1f);
+            spot.intensity = 4.6f;
+            spot.range = 8.5f;
+            spot.spotAngle = 82f;
+            spot.innerSpotAngle = 45f;
+            spot.shadows = LightShadows.Soft;
+        }
+
+        private static Renderer[] ConstruirGabineteIndustrial(Transform padre, AssetsIndustrialesGenerados assets)
         {
             GameObject gabinete = new GameObject("Gabinete_Electrico");
             gabinete.transform.SetParent(padre, false);
 
-            // Pedestal inferior
-            CrearPrimitivaVisual("Pedestal", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.20f, 0.08f), new Vector3(1.56f, 0.40f, 0.44f), matGabinete, true);
-            // Panel trasero
-            CrearPrimitivaVisual("Fondo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.35f, 0.26f), new Vector3(1.60f, 1.90f, 0.08f), matGabinete, true);
-            // Laterales
-            CrearPrimitivaVisual("Lateral_Izquierdo", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.78f, 1.35f, 0.06f), new Vector3(0.06f, 1.90f, 0.48f), matGabinete, true);
-            CrearPrimitivaVisual("Lateral_Derecho", PrimitiveType.Cube, gabinete.transform, new Vector3(0.78f, 1.35f, 0.06f), new Vector3(0.06f, 1.90f, 0.48f), matGabinete, true);
-            // Techo y base del compartimiento
-            CrearPrimitivaVisual("Techo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.28f, 0.06f), new Vector3(1.62f, 0.06f, 0.48f), matGabinete, true);
-            CrearPrimitivaVisual("Base_Compartimiento", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.42f, 0.06f), new Vector3(1.62f, 0.06f, 0.48f), matGabinete, true);
+            // Pedestal grafito, chasis RAL 7035 y marco biselado
+            CrearPrimitivaVisual("Pedestal_Zocalo", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.18f, 0.06f), new Vector3(1.56f, 0.36f, 0.44f), assets.AceroMarco, true);
+            CrearPrimitivaVisual("Fondo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.32f, 0.26f), new Vector3(1.62f, 1.94f, 0.08f), assets.AceroGabinete, true);
+            CrearPrimitivaVisual("Placa_Montaje_Interior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.32f, 0.21f), new Vector3(1.44f, 1.76f, 0.025f), assets.PlacaMontaje, false);
+            CrearPrimitivaVisual("Lateral_Izquierdo", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.79f, 1.32f, 0.04f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
+            CrearPrimitivaVisual("Lateral_Derecho", PrimitiveType.Cube, gabinete.transform, new Vector3(0.79f, 1.32f, 0.04f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
+            CrearPrimitivaVisual("Techo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.28f, 0.04f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
+            CrearPrimitivaVisual("Base_Compartimiento", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.37f, 0.04f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
+
+            // Marco frontal grafito y rieles DIN internos
+            CrearPrimitivaVisual("Marco_Sup", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.24f, -0.19f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Marco_Inf", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.40f, -0.19f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Marco_Izq", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.78f, 1.32f, -0.19f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Marco_Der", PrimitiveType.Cube, gabinete.transform, new Vector3(0.78f, 1.32f, -0.19f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Riel_DIN_Superior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.84f, 0.19f), new Vector3(1.36f, 0.045f, 0.02f), assets.MetalGalvanizado, false);
+            CrearPrimitivaVisual("Riel_DIN_Inferior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.72f, 0.19f), new Vector3(1.36f, 0.045f, 0.02f), assets.MetalGalvanizado, false);
+
+            // Cenefa superior de cabecera + 3 pilotos luminosos L1 / L2 / L3 (IRAM 2183)
+            CrearPrimitivaVisual("Cenefa_Cabecera", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.13f, -0.16f), new Vector3(1.50f, 0.18f, 0.04f), assets.AceroMarco, false);
+            CrearPlacaTextoWorldSpace(
+                "Titulo_Gabinete_380V",
+                gabinete.transform,
+                new Vector3(-0.22f, 2.13f, -0.184f),
+                Vector3.zero,
+                0.96f,
+                0.14f,
+                "TABLERO SECCIONAL TRIFÁSICO · " + PerfilNormativoArgentina.TensionNominal,
+                34,
+                Color.white,
+                TextAnchor.MiddleLeft);
+
+            Renderer[] pilotos = new Renderer[3];
+            Material[] arosFase = { assets.FaseL1Marron, assets.FaseL2Negro, assets.FaseL3Rojo };
+            string[] etiquetasFase = { "L1", "L2", "L3" };
+            for (int i = 0; i < 3; i++)
+            {
+                float px = 0.34f + i * 0.16f;
+                CrearPrimitivaVisual("Aro_Piloto_" + etiquetasFase[i], PrimitiveType.Cylinder, gabinete.transform, new Vector3(px, 2.14f, -0.18f), new Vector3(0.068f, 0.015f, 0.068f), arosFase[i], false).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                GameObject piloto = CrearPrimitivaVisual("Piloto_Cabecera_" + etiquetasFase[i], PrimitiveType.Sphere, gabinete.transform, new Vector3(px, 2.14f, -0.192f), new Vector3(0.048f, 0.048f, 0.032f), assets.PilotoTension, false);
+                pilotos[i] = piloto.GetComponent<Renderer>();
+                CrearPlacaTextoWorldSpace("Etiqueta_Piloto_" + etiquetasFase[i], gabinete.transform, new Vector3(px, 2.075f, -0.184f), Vector3.zero, 0.12f, 0.045f, etiquetasFase[i], 28, new Color(0.86f, 0.90f, 0.95f, 1f), TextAnchor.MiddleCenter);
+            }
+
+            // Puerta frontal abierta ~110 grados hacia la izquierda con cartel IRAM 10005
+            GameObject bisagraPuerta = new GameObject("Puerta_Gabinete_Pivote");
+            bisagraPuerta.transform.SetParent(gabinete.transform, false);
+            bisagraPuerta.transform.localPosition = new Vector3(-0.80f, 1.32f, -0.20f);
+            bisagraPuerta.transform.localEulerAngles = new Vector3(0f, -110f, 0f);
+
+            CrearPrimitivaVisual("Hoja_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0f, -0.02f), new Vector3(1.56f, 1.86f, 0.035f), assets.AceroGabinete, false);
+            CrearPrimitivaVisual("Burlete_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0f, 0.005f), new Vector3(1.50f, 1.80f, 0.012f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Manija_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(1.44f, 0f, -0.05f), new Vector3(0.04f, 0.18f, 0.035f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Bisagra_Sup", PrimitiveType.Cylinder, bisagraPuerta.transform, new Vector3(0f, 0.70f, -0.01f), new Vector3(0.028f, 0.06f, 0.028f), assets.MetalGalvanizado, false);
+            CrearPrimitivaVisual("Bisagra_Inf", PrimitiveType.Cylinder, bisagraPuerta.transform, new Vector3(0f, -0.70f, -0.01f), new Vector3(0.028f, 0.06f, 0.028f), assets.MetalGalvanizado, false);
+
+            // Cartel IRAM 10005 en la cara exterior de la puerta abierta
+            CrearPrimitivaVisual("Placa_IRAM10005", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0.25f, -0.042f), new Vector3(0.46f, 0.46f, 0.01f), assets.SenalIram10005, false);
+            CrearPlacaTextoWorldSpace(
+                "Texto_IRAM10005",
+                bisagraPuerta.transform,
+                new Vector3(0.78f, 0.09f, -0.049f),
+                Vector3.zero,
+                0.43f,
+                0.11f,
+                PerfilNormativoArgentina.TituloRiesgo + "\n" + PerfilNormativoArgentina.SubtituloRiesgo,
+                22,
+                Color.white,
+                TextAnchor.MiddleCenter);
+
+            return pilotos;
         }
 
         private static Transform ConstruirSeccionadorPrincipal(
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matBase,
-            Material matPalanca)
+            AssetsIndustrialesGenerados assets)
         {
             GameObject seccionador = new GameObject("Regla1_SeccionadorPrincipal");
             seccionador.transform.SetParent(padre, false);
-            seccionador.transform.position = new Vector3(-0.46f, 1.84f, 0.18f);
+            seccionador.transform.position = new Vector3(-0.46f, 1.82f, 0.16f);
 
             BoxCollider collider = seccionador.AddComponent<BoxCollider>();
             collider.center = new Vector3(0f, 0f, -0.08f);
-            collider.size = new Vector3(0.26f, 0.34f, 0.24f);
+            collider.size = new Vector3(0.30f, 0.36f, 0.26f);
 
-            CrearPrimitivaVisual("Base_Seccionador", PrimitiveType.Cube, seccionador.transform, Vector3.zero, new Vector3(0.22f, 0.28f, 0.08f), matBase, false);
+            GameObject visualRoot = CrearVisualRoot(seccionador.transform);
+
+            CrearPrimitivaVisual("Base_Seccionador", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.24f, 0.30f, 0.07f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Escudo_Amarillo", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.02f, -0.04f), new Vector3(0.18f, 0.18f, 0.015f), assets.EscudoAmarillo, false);
+
+            // 3 cuchillas/contactos trifásicos visibles en cabecera del seccionador
+            float[] xsPolos = { -0.06f, 0f, 0.06f };
+            for (int i = 0; i < xsPolos.Length; i++)
+            {
+                CrearPrimitivaVisual("Cuchilla_Polo_" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xsPolos[i], 0.15f, -0.02f), new Vector3(0.022f, 0.06f, 0.03f), assets.CobreCepillado, false);
+            }
 
             GameObject pivote = new GameObject("Pivote_PalancaSeccionador");
-            pivote.transform.SetParent(seccionador.transform, false);
-            pivote.transform.localPosition = new Vector3(0f, 0f, -0.04f);
+            pivote.transform.SetParent(visualRoot.transform, false);
+            pivote.transform.localPosition = new Vector3(0f, 0.02f, -0.05f);
             pivote.transform.localEulerAngles = new Vector3(-35f, 0f, 0f);
 
-            GameObject brazo = CrearPrimitivaVisual("Brazo_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.08f), new Vector3(0.05f, 0.05f, 0.16f), matPalanca, false);
-            CrearPrimitivaVisual("Empuñadura_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.16f), new Vector3(0.16f, 0.05f, 0.04f), matPalanca, false);
+            GameObject brazo = CrearPrimitivaVisual("Brazo_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.075f), new Vector3(0.045f, 0.045f, 0.15f), assets.PalancaRoja, false);
+            CrearPrimitivaVisual("Empuñadura_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.15f), new Vector3(0.17f, 0.048f, 0.038f), assets.PalancaRoja, false);
+
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_Seccionador",
+                visualRoot.transform,
+                new Vector3(0f, -0.18f, -0.045f),
+                Vector3.zero,
+                0.30f,
+                0.055f,
+                "1 · SECCIONADOR PRINCIPAL",
+                21,
+                Color.white,
+                TextAnchor.MiddleCenter);
 
             ConfigurarInteractuable(
                 seccionador,
+                visualRoot.transform,
                 TipoElementoTablero.SeccionadorPrincipal,
                 controlador,
                 interactionManager,
@@ -798,33 +1025,58 @@ namespace TableroSimulador.Editor
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matSoporte,
-            Material matCandado,
-            Material matTarjeta)
+            AssetsIndustrialesGenerados assets)
         {
             GameObject zonaBloqueo = new GameObject("Regla2_BloqueoCandado");
             zonaBloqueo.transform.SetParent(padre, false);
-            zonaBloqueo.transform.position = new Vector3(-0.46f, 1.42f, 0.18f);
+            zonaBloqueo.transform.position = new Vector3(-0.46f, 1.38f, 0.16f);
 
             BoxCollider collider = zonaBloqueo.AddComponent<BoxCollider>();
             collider.center = new Vector3(0f, 0f, -0.05f);
-            collider.size = new Vector3(0.24f, 0.24f, 0.18f);
+            collider.size = new Vector3(0.26f, 0.26f, 0.20f);
 
-            // Soporte siempre visible para que el operador pueda interactuar en cualquier momento.
-            GameObject soporte = CrearPrimitivaVisual("Soporte_Portacandado", PrimitiveType.Cube, zonaBloqueo.transform, Vector3.zero, new Vector3(0.18f, 0.12f, 0.06f), matSoporte, false);
+            GameObject visualRoot = CrearVisualRoot(zonaBloqueo.transform);
 
-            // Visual activable al completar Regla 2
+            // Aldaba y portacandado siempre visibles para operar
+            GameObject soporte = CrearPrimitivaVisual("Soporte_Portacandado", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.18f, 0.11f, 0.05f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Aldaba_LOTO", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0f, -0.035f), new Vector3(0.06f, 0.07f, 0.025f), assets.MetalGalvanizado, false);
+
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_LOTO",
+                visualRoot.transform,
+                new Vector3(0f, -0.105f, -0.045f),
+                Vector3.zero,
+                0.28f,
+                0.05f,
+                "2 · BLOQUEO LOTO",
+                21,
+                Color.white,
+                TextAnchor.MiddleCenter);
+
+            // Visual activable al completar Regla 2 (candado rojo + tarjeta NO OPERAR)
             GameObject visualCandado = new GameObject("Visual_CandadoYTarjeta");
             visualCandado.transform.SetParent(zonaBloqueo.transform, false);
-            visualCandado.transform.localPosition = new Vector3(0f, -0.03f, -0.06f);
+            visualCandado.transform.localPosition = new Vector3(0f, -0.02f, -0.065f);
 
-            CrearPrimitivaVisual("Arco_Candado", PrimitiveType.Cylinder, visualCandado.transform, new Vector3(0f, 0.045f, 0f), new Vector3(0.05f, 0.03f, 0.02f), matSoporte, false);
-            CrearPrimitivaVisual("Cuerpo_Candado", PrimitiveType.Cube, visualCandado.transform, new Vector3(0f, -0.01f, 0f), new Vector3(0.08f, 0.09f, 0.04f), matCandado, false);
-            CrearPrimitivaVisual("Tarjeta_PeligroNoOperar", PrimitiveType.Cube, visualCandado.transform, new Vector3(0.09f, -0.06f, 0f), new Vector3(0.09f, 0.14f, 0.01f), matTarjeta, false);
+            CrearPrimitivaVisual("Arco_Candado", PrimitiveType.Cylinder, visualCandado.transform, new Vector3(0f, 0.048f, 0f), new Vector3(0.052f, 0.032f, 0.022f), assets.MetalGalvanizado, false);
+            CrearPrimitivaVisual("Cuerpo_Candado", PrimitiveType.Cube, visualCandado.transform, new Vector3(0f, -0.01f, 0f), new Vector3(0.082f, 0.088f, 0.042f), assets.CandadoRojoLoto, false);
+            CrearPrimitivaVisual("Tarjeta_PeligroNoOperar", PrimitiveType.Cube, visualCandado.transform, new Vector3(0.098f, -0.06f, 0f), new Vector3(0.105f, 0.165f, 0.01f), assets.TarjetaLoto, false);
+            CrearPlacaTextoWorldSpace(
+                "Texto_TarjetaLOTO",
+                visualCandado.transform,
+                new Vector3(0.098f, -0.075f, -0.007f),
+                Vector3.zero,
+                0.098f,
+                0.10f,
+                PerfilNormativoArgentina.EtiquetaLotoTitulo + "\n" + PerfilNormativoArgentina.EtiquetaLotoSubtitulo,
+                16,
+                new Color(0.1f, 0.1f, 0.1f, 1f),
+                TextAnchor.MiddleCenter);
             visualCandado.SetActive(false);
 
             ConfigurarInteractuable(
                 zonaBloqueo,
+                visualRoot.transform,
                 TipoElementoTablero.BloqueoCandado,
                 controlador,
                 interactionManager,
@@ -835,28 +1087,53 @@ namespace TableroSimulador.Editor
 
         private static Renderer ConstruirPuntoMedicionFase(
             string nombre,
+            string etiquetaFase,
             TipoElementoTablero tipoElemento,
             Vector3 posicion,
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matBase,
-            Material matIndicador)
+            Material matAisladorIrAm,
+            Material matMetal,
+            Material matIndicador,
+            out Transform puntoContacto)
         {
             GameObject punto = new GameObject(nombre);
             punto.transform.SetParent(padre, false);
             punto.transform.position = posicion;
 
             BoxCollider collider = punto.AddComponent<BoxCollider>();
-            collider.center = new Vector3(0f, 0f, -0.04f);
-            collider.size = new Vector3(0.16f, 0.20f, 0.16f);
+            collider.center = new Vector3(0f, 0f, -0.05f);
+            collider.size = new Vector3(0.18f, 0.22f, 0.18f);
 
-            CrearPrimitivaVisual("Base_Borne", PrimitiveType.Cube, punto.transform, Vector3.zero, new Vector3(0.12f, 0.14f, 0.06f), matBase, false);
-            GameObject indicadorObj = CrearPrimitivaVisual("Indicador_LED", PrimitiveType.Sphere, punto.transform, new Vector3(0f, 0f, -0.05f), new Vector3(0.08f, 0.08f, 0.08f), matIndicador, false);
+            GameObject visualRoot = CrearVisualRoot(punto.transform);
+
+            CrearPrimitivaVisual("Aislador_Fase_" + etiquetaFase, PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.135f, 0.155f, 0.06f), matAisladorIrAm, false);
+            CrearPrimitivaVisual("Casquillo_Prueba_" + etiquetaFase, PrimitiveType.Cylinder, visualRoot.transform, new Vector3(0f, -0.025f, -0.04f), new Vector3(0.052f, 0.028f, 0.052f), matMetal, false).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+            GameObject indicadorObj = CrearPrimitivaVisual("Indicador_LED", PrimitiveType.Sphere, visualRoot.transform, new Vector3(0f, 0.042f, -0.042f), new Vector3(0.062f, 0.062f, 0.045f), matIndicador, false);
             Renderer indicadorRenderer = indicadorObj.GetComponent<Renderer>();
+
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_" + etiquetaFase,
+                visualRoot.transform,
+                new Vector3(0f, -0.105f, -0.04f),
+                Vector3.zero,
+                0.15f,
+                0.05f,
+                etiquetaFase,
+                28,
+                Color.white,
+                TextAnchor.MiddleCenter);
+
+            GameObject contactoObj = new GameObject("Contacto_Sonda_" + etiquetaFase);
+            contactoObj.transform.SetParent(punto.transform, false);
+            contactoObj.transform.localPosition = new Vector3(0f, -0.025f, -0.072f);
+            contactoObj.transform.localEulerAngles = new Vector3(-90f, 0f, 0f);
+            puntoContacto = contactoObj.transform;
 
             ConfigurarInteractuable(
                 punto,
+                visualRoot.transform,
                 tipoElemento,
                 controlador,
                 interactionManager,
@@ -869,71 +1146,111 @@ namespace TableroSimulador.Editor
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matCobre)
+            AssetsIndustrialesGenerados assets)
         {
             GameObject barrasRoot = new GameObject("BarrasColectoras_Trifasicas");
             barrasRoot.transform.SetParent(padre, false);
-            barrasRoot.transform.position = new Vector3(0.28f, 1.36f, 0.17f);
+            barrasRoot.transform.position = new Vector3(0.22f, 1.30f, 0.155f);
 
             BoxCollider collider = barrasRoot.AddComponent<BoxCollider>();
             collider.center = Vector3.zero;
-            collider.size = new Vector3(0.62f, 0.66f, 0.12f);
+            collider.size = new Vector3(0.68f, 0.68f, 0.14f);
 
-            GameObject barraL1 = CrearPrimitivaVisual("Barra_L1", PrimitiveType.Cube, barrasRoot.transform, new Vector3(-0.23f, 0f, 0f), new Vector3(0.07f, 0.62f, 0.04f), matCobre, false);
-            GameObject barraL2 = CrearPrimitivaVisual("Barra_L2", PrimitiveType.Cube, barrasRoot.transform, new Vector3(0f, 0f, 0f), new Vector3(0.07f, 0.62f, 0.04f), matCobre, false);
-            GameObject barraL3 = CrearPrimitivaVisual("Barra_L3", PrimitiveType.Cube, barrasRoot.transform, new Vector3(0.23f, 0f, 0f), new Vector3(0.07f, 0.62f, 0.04f), matCobre, false);
+            GameObject visualRoot = CrearVisualRoot(barrasRoot.transform);
 
-            Renderer rL1 = barraL1.GetComponent<Renderer>();
-            Renderer rL2 = barraL2.GetComponent<Renderer>();
-            Renderer rL3 = barraL3.GetComponent<Renderer>();
+            float[] xs = { -0.26f, 0f, 0.26f };
+            Material[] anillosFase = { assets.FaseL1Marron, assets.FaseL2Negro, assets.FaseL3Rojo };
+            Renderer[] renderersBarras = new Renderer[3];
+
+            for (int i = 0; i < 3; i++)
+            {
+                GameObject barra = CrearPrimitivaVisual("Barra_L" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xs[i], 0f, 0f), new Vector3(0.075f, 0.62f, 0.036f), assets.CobreCepillado, false);
+                renderersBarras[i] = barra.GetComponent<Renderer>();
+
+                // Aisladores epoxi rojos y anillos identificadores IRAM
+                CrearPrimitivaVisual("Aislador_Sup_L" + (i + 1), PrimitiveType.Cylinder, visualRoot.transform, new Vector3(xs[i], 0.23f, 0.035f), new Vector3(0.07f, 0.028f, 0.07f), assets.ResinaEpoxiRoja, false).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                CrearPrimitivaVisual("Aislador_Inf_L" + (i + 1), PrimitiveType.Cylinder, visualRoot.transform, new Vector3(xs[i], -0.23f, 0.035f), new Vector3(0.07f, 0.028f, 0.07f), assets.ResinaEpoxiRoja, false).transform.localEulerAngles = new Vector3(90f, 0f, 0f);
+                CrearPrimitivaVisual("Anillo_IRAM_L" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xs[i], 0.26f, -0.02f), new Vector3(0.082f, 0.045f, 0.015f), anillosFase[i], false);
+            }
+
+            // Pantalla acrílica protectora superior y placa de advertencia 380V
+            CrearPrimitivaVisual("Pantalla_Acrilico_Superior", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.34f, -0.035f), new Vector3(0.68f, 0.07f, 0.012f), assets.AcrilicoProtector, false);
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_Barras380V",
+                visualRoot.transform,
+                new Vector3(0f, 0.34f, -0.044f),
+                Vector3.zero,
+                0.66f,
+                0.06f,
+                PerfilNormativoArgentina.EtiquetaBarras,
+                22,
+                new Color(1f, 0.85f, 0.18f, 1f),
+                TextAnchor.MiddleCenter);
 
             ConfigurarInteractuable(
                 barrasRoot,
+                visualRoot.transform,
                 TipoElementoTablero.BarrasColectoras,
                 controlador,
                 interactionManager,
-                rL2);
+                renderersBarras[1]);
 
-            return new Renderer[] { rL1, rL2, rL3 };
+            return renderersBarras;
         }
 
         private static GameObject ConstruirPuestaATierra(
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matSoporte,
-            Material matVerdeTierra)
+            AssetsIndustrialesGenerados assets)
         {
             GameObject zonaTierra = new GameObject("Regla4_PinzasPuestaATierra");
             zonaTierra.transform.SetParent(padre, false);
-            zonaTierra.transform.position = new Vector3(0.28f, 0.78f, 0.16f);
+            zonaTierra.transform.position = new Vector3(0.22f, 0.72f, 0.16f);
 
             BoxCollider collider = zonaTierra.AddComponent<BoxCollider>();
-            collider.center = new Vector3(0f, 0f, -0.04f);
-            collider.size = new Vector3(0.62f, 0.22f, 0.18f);
+            collider.center = new Vector3(0f, 0f, -0.05f);
+            collider.size = new Vector3(0.66f, 0.24f, 0.20f);
 
-            // Bornera de tierra siempre visible para poder interactuar.
-            GameObject bornera = CrearPrimitivaVisual("Bornera_PuestaATierra", PrimitiveType.Cube, zonaTierra.transform, Vector3.zero, new Vector3(0.56f, 0.08f, 0.06f), matSoporte, false);
+            GameObject visualRoot = CrearVisualRoot(zonaTierra.transform);
 
-            // Visual activable al completar Regla 4
+            // Barra inferior de Tierra Física (PE) verde-amarillo siempre visible
+            GameObject barraPE = CrearPrimitivaVisual("Barra_Tierra_PE", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.60f, 0.085f, 0.05f), assets.TierraPE, false);
+            CrearPrimitivaVisual("Bornera_PE_Soporte", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, -0.05f, 0f), new Vector3(0.64f, 0.025f, 0.07f), assets.AceroMarco, false);
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_Barra_PE",
+                visualRoot.transform,
+                new Vector3(0f, -0.105f, -0.04f),
+                Vector3.zero,
+                0.56f,
+                0.05f,
+                "4 · " + PerfilNormativoArgentina.EtiquetaPuestaATierra,
+                21,
+                new Color(0.56f, 0.96f, 0.45f, 1f),
+                TextAnchor.MiddleCenter);
+
+            // Visual activable al completar Regla 4 (3 pinzas + puente + cable verde-amarillo a PE)
             GameObject visualPinzas = new GameObject("Visual_PinzasPuestaATierra");
             visualPinzas.transform.SetParent(zonaTierra.transform, false);
-            visualPinzas.transform.localPosition = new Vector3(0f, 0.22f, -0.05f);
+            visualPinzas.transform.localPosition = new Vector3(0f, 0.25f, -0.05f);
 
-            // 3 pinzas conectadas en cortocircuito sobre L1, L2 y L3 + puente horizontal y bajada a tierra
-            CrearPrimitivaVisual("Pinza_L1", PrimitiveType.Cube, visualPinzas.transform, new Vector3(-0.23f, 0.12f, 0f), new Vector3(0.11f, 0.09f, 0.08f), matVerdeTierra, false);
-            CrearPrimitivaVisual("Pinza_L2", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0f, 0.12f, 0f), new Vector3(0.11f, 0.09f, 0.08f), matVerdeTierra, false);
-            CrearPrimitivaVisual("Pinza_L3", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0.23f, 0.12f, 0f), new Vector3(0.11f, 0.09f, 0.08f), matVerdeTierra, false);
-            CrearPrimitivaVisual("Cable_Cortocircuito", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0f, 0.04f, -0.02f), new Vector3(0.52f, 0.03f, 0.03f), matVerdeTierra, false);
-            CrearPrimitivaVisual("Cable_BajadaTierra", PrimitiveType.Cylinder, visualPinzas.transform, new Vector3(0f, -0.08f, -0.02f), new Vector3(0.03f, 0.14f, 0.03f), matVerdeTierra, false);
+            float[] xs = { -0.26f, 0f, 0.26f };
+            for (int i = 0; i < xs.Length; i++)
+            {
+                CrearPrimitivaVisual("Pinza_Mordaza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.14f, 0f), new Vector3(0.11f, 0.085f, 0.075f), assets.MetalGalvanizado, false);
+                CrearPrimitivaVisual("Aislador_Pinza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.09f, -0.02f), new Vector3(0.06f, 0.05f, 0.05f), assets.TierraPE, false);
+            }
+            CrearPrimitivaVisual("Cable_Cortocircuito", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0f, 0.04f, -0.025f), new Vector3(0.56f, 0.032f, 0.032f), assets.TierraPE, false);
+            CrearPrimitivaVisual("Cable_Bajada_PE", PrimitiveType.Cylinder, visualPinzas.transform, new Vector3(0f, -0.10f, -0.02f), new Vector3(0.034f, 0.145f, 0.034f), assets.TierraPE, false);
             visualPinzas.SetActive(false);
 
             ConfigurarInteractuable(
                 zonaTierra,
+                visualRoot.transform,
                 TipoElementoTablero.PinzasPuestaATierra,
                 controlador,
                 interactionManager,
-                bornera.GetComponent<Renderer>());
+                barraPE.GetComponent<Renderer>());
 
             return visualPinzas;
         }
@@ -942,45 +1259,77 @@ namespace TableroSimulador.Editor
             Transform padre,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
-            Material matSoporte,
-            Material matVallado,
-            Material matCartel)
+            AssetsIndustrialesGenerados assets)
         {
             GameObject zonaVallado = new GameObject("Regla5_ValladoSeguridad");
             zonaVallado.transform.SetParent(padre, false);
-            zonaVallado.transform.position = new Vector3(-0.46f, 0.78f, 0.16f);
+            zonaVallado.transform.position = new Vector3(-0.46f, 0.72f, 0.16f);
 
             BoxCollider collider = zonaVallado.AddComponent<BoxCollider>();
-            collider.center = new Vector3(0f, 0f, -0.04f);
-            collider.size = new Vector3(0.26f, 0.22f, 0.18f);
+            collider.center = new Vector3(0f, 0f, -0.05f);
+            collider.size = new Vector3(0.28f, 0.24f, 0.20f);
 
-            // Estación de activación del vallado siempre visible en el tablero
-            GameObject estacion = CrearPrimitivaVisual("Estacion_ValladoZona", PrimitiveType.Cube, zonaVallado.transform, Vector3.zero, new Vector3(0.22f, 0.14f, 0.06f), matSoporte, false);
+            GameObject visualRoot = CrearVisualRoot(zonaVallado.transform);
 
-            // Perímetro 3D activable alrededor del tablero al completar Regla 5
+            GameObject estacion = CrearPrimitivaVisual("Estacion_ValladoZona", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.22f, 0.13f, 0.055f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Banda_Estacion_Vallado", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.03f, -0.03f), new Vector3(0.20f, 0.035f, 0.01f), assets.CintaPeligro, false);
+            CrearPlacaTextoWorldSpace(
+                "Etiqueta_Estacion_Vallado",
+                visualRoot.transform,
+                new Vector3(0f, -0.105f, -0.04f),
+                Vector3.zero,
+                0.30f,
+                0.05f,
+                "5 · DELIMITAR ZONA",
+                21,
+                Color.white,
+                TextAnchor.MiddleCenter);
+
+            // Perímetro 3D activable alrededor de la alfombra dieléctrica al completar Regla 5
             GameObject visualVallado = new GameObject("Visual_ValladoSeguridad");
             visualVallado.transform.SetParent(padre, false);
             visualVallado.transform.position = Vector3.zero;
 
-            // 4 postes perimetrales
-            CrearPrimitivaVisual("Poste_Izq_Frente", PrimitiveType.Cylinder, visualVallado.transform, new Vector3(-1.15f, 0.48f, -0.90f), new Vector3(0.06f, 0.48f, 0.06f), matVallado, false);
-            CrearPrimitivaVisual("Poste_Der_Frente", PrimitiveType.Cylinder, visualVallado.transform, new Vector3(1.15f, 0.48f, -0.90f), new Vector3(0.06f, 0.48f, 0.06f), matVallado, false);
-            CrearPrimitivaVisual("Poste_Izq_Fondo", PrimitiveType.Cylinder, visualVallado.transform, new Vector3(-1.15f, 0.48f, 0.35f), new Vector3(0.06f, 0.48f, 0.06f), matVallado, false);
-            CrearPrimitivaVisual("Poste_Der_Fondo", PrimitiveType.Cylinder, visualVallado.transform, new Vector3(1.15f, 0.48f, 0.35f), new Vector3(0.06f, 0.48f, 0.06f), matVallado, false);
+            Vector3[] posicionesPostes =
+            {
+                new Vector3(-1.12f, 0.48f, -1.25f),
+                new Vector3(1.12f, 0.48f, -1.25f),
+                new Vector3(-1.12f, 0.48f, 0.25f),
+                new Vector3(1.12f, 0.48f, 0.25f)
+            };
+            for (int i = 0; i < posicionesPostes.Length; i++)
+            {
+                Vector3 pos = posicionesPostes[i];
+                CrearPrimitivaVisual("Base_Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, new Vector3(pos.x, 0.025f, pos.z), new Vector3(0.22f, 0.025f, 0.22f), assets.AceroMarco, false);
+                CrearPrimitivaVisual("Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, pos, new Vector3(0.065f, 0.48f, 0.065f), assets.EscudoAmarillo, false);
+                CrearPrimitivaVisual("Tope_Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, new Vector3(pos.x, 0.94f, pos.z), new Vector3(0.075f, 0.04f, 0.075f), assets.AceroMarco, false);
+            }
 
-            // Cintas/barandas laterales y frontales bajas (sin bloquear el raycast al tablero)
-            CrearPrimitivaVisual("Baranda_Izquierda", PrimitiveType.Cube, visualVallado.transform, new Vector3(-1.15f, 0.78f, -0.275f), new Vector3(0.03f, 0.06f, 1.25f), matVallado, false);
-            CrearPrimitivaVisual("Baranda_Derecha", PrimitiveType.Cube, visualVallado.transform, new Vector3(1.15f, 0.78f, -0.275f), new Vector3(0.03f, 0.06f, 1.25f), matVallado, false);
-            CrearPrimitivaVisual("Baranda_Frente_Izq", PrimitiveType.Cube, visualVallado.transform, new Vector3(-0.80f, 0.78f, -0.90f), new Vector3(0.70f, 0.06f, 0.03f), matVallado, false);
-            CrearPrimitivaVisual("Baranda_Frente_Der", PrimitiveType.Cube, visualVallado.transform, new Vector3(0.80f, 0.78f, -0.90f), new Vector3(0.70f, 0.06f, 0.03f), matVallado, false);
+            // Cintas de peligro laterales y frontales bajas (sin obstruir la cámara ni el raycast)
+            CrearPrimitivaVisual("Cinta_Izquierda", PrimitiveType.Cube, visualVallado.transform, new Vector3(-1.12f, 0.80f, -0.50f), new Vector3(0.025f, 0.075f, 1.50f), assets.CintaPeligro, false);
+            CrearPrimitivaVisual("Cinta_Derecha", PrimitiveType.Cube, visualVallado.transform, new Vector3(1.12f, 0.80f, -0.50f), new Vector3(0.025f, 0.075f, 1.50f), assets.CintaPeligro, false);
+            CrearPrimitivaVisual("Cinta_Frente_Izq", PrimitiveType.Cube, visualVallado.transform, new Vector3(-0.78f, 0.80f, -1.25f), new Vector3(0.68f, 0.075f, 0.025f), assets.CintaPeligro, false);
+            CrearPrimitivaVisual("Cinta_Frente_Der", PrimitiveType.Cube, visualVallado.transform, new Vector3(0.78f, 0.80f, -1.25f), new Vector3(0.68f, 0.075f, 0.025f), assets.CintaPeligro, false);
 
-            // Cartel de "Zona Segura de Trabajo"
-            CrearPrimitivaVisual("Cartel_ZonaSegura", PrimitiveType.Cube, visualVallado.transform, new Vector3(1.15f, 1.05f, -0.90f), new Vector3(0.38f, 0.24f, 0.02f), matCartel, false);
+            // Cartel vertical "ZONA DE TRABAJO SIN TENSIÓN"
+            CrearPrimitivaVisual("Cartel_ZonaSegura_Placa", PrimitiveType.Cube, visualVallado.transform, new Vector3(1.12f, 1.12f, -1.25f), new Vector3(0.42f, 0.24f, 0.02f), assets.TierraPE, false);
+            CrearPlacaTextoWorldSpace(
+                "Texto_ZonaSegura",
+                visualVallado.transform,
+                new Vector3(1.12f, 1.12f, -1.264f),
+                Vector3.zero,
+                0.38f,
+                0.19f,
+                PerfilNormativoArgentina.EtiquetaZonaSegura,
+                22,
+                new Color(0.06f, 0.08f, 0.09f, 1f),
+                TextAnchor.MiddleCenter);
 
             visualVallado.SetActive(false);
 
             ConfigurarInteractuable(
                 zonaVallado,
+                visualRoot.transform,
                 TipoElementoTablero.ValladoSeguridad,
                 controlador,
                 interactionManager,
@@ -989,8 +1338,204 @@ namespace TableroSimulador.Editor
             return visualVallado;
         }
 
+        private static DetectorTensionVisual ConstruirDetectorTensionVisual(
+            Transform padre,
+            SimuladorTableroController controlador,
+            Transform contactoL1,
+            Transform contactoL2,
+            Transform contactoL3,
+            AssetsIndustrialesGenerados assets)
+        {
+            GameObject detectorRaiz = new GameObject("DetectorTension_Sonda");
+            detectorRaiz.transform.SetParent(padre, false);
+
+            // Soporte lateral derecho en el gabinete
+            GameObject soporte = new GameObject("Soporte_Detector_Lateral");
+            soporte.transform.SetParent(detectorRaiz.transform, false);
+            soporte.transform.position = new Vector3(0.86f, 1.44f, 0.04f);
+            CrearPrimitivaVisual("Base_Soporte_Detector", PrimitiveType.Cube, soporte.transform, new Vector3(-0.03f, 0f, 0f), new Vector3(0.06f, 0.16f, 0.12f), assets.AceroMarco, false);
+
+            GameObject reposoTransform = new GameObject("Pose_Reposo_Sonda");
+            reposoTransform.transform.SetParent(soporte.transform, false);
+            reposoTransform.transform.localPosition = new Vector3(0.04f, 0f, 0f);
+            reposoTransform.transform.localEulerAngles = Vector3.zero;
+
+            // Sonda multi-pieza (cuerpo amarillo, grip negro, aro LED emisivo y punta metálica aislada)
+            GameObject sonda = new GameObject("Sonda_DetectorTension");
+            sonda.transform.SetParent(detectorRaiz.transform, false);
+            sonda.transform.position = reposoTransform.transform.position;
+            sonda.transform.rotation = reposoTransform.transform.rotation;
+
+            CrearPrimitivaVisual("Grip_Negro", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, -0.08f, 0f), new Vector3(0.042f, 0.09f, 0.042f), assets.DetectorGripNegro, false);
+            CrearPrimitivaVisual("Cuerpo_Amarillo", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.04f, 0f), new Vector3(0.046f, 0.055f, 0.046f), assets.DetectorCuerpoAmarillo, false);
+            GameObject aroLed = CrearPrimitivaVisual("Aro_LED_Detector", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.098f, 0f), new Vector3(0.048f, 0.015f, 0.048f), assets.DetectorLedAro, false);
+            CrearPrimitivaVisual("Vaina_Aislante", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.15f, 0f), new Vector3(0.020f, 0.045f, 0.020f), assets.DetectorGripNegro, false);
+            CrearPrimitivaVisual("Punta_Metalica", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.008f, 0.025f, 0.008f), assets.MetalGalvanizado, false);
+
+            DetectorTensionVisual componente = detectorRaiz.AddComponent<DetectorTensionVisual>();
+            SerializedObject serialized = new SerializedObject(componente);
+            serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_sondaTransform").objectReferenceValue = sonda.transform;
+            serialized.FindProperty("_soporteReposo").objectReferenceValue = reposoTransform.transform;
+            serialized.FindProperty("_contactoL1").objectReferenceValue = contactoL1;
+            serialized.FindProperty("_contactoL2").objectReferenceValue = contactoL2;
+            serialized.FindProperty("_contactoL3").objectReferenceValue = contactoL3;
+            serialized.FindProperty("_rendererAroLed").objectReferenceValue = aroLed.GetComponent<Renderer>();
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            return componente;
+        }
+
+        private static void ConstruirVfxArcoElectrico(
+            Transform padre,
+            AssetsIndustrialesGenerados assets,
+            out ParticleSystem psChispas,
+            out ParticleSystem psHumo,
+            out Light luzArco)
+        {
+            GameObject efectos = new GameObject("Efectos_ArcoElectrico");
+            efectos.transform.SetParent(padre, false);
+            efectos.transform.position = new Vector3(0.22f, 1.32f, 0.07f);
+
+            // ParticleSystem 1: Chispas eléctricas URP con gravedad y rebote en el piso
+            GameObject chispasObj = new GameObject("PS_ChispasArco");
+            chispasObj.transform.SetParent(efectos.transform, false);
+            psChispas = chispasObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule mainChispas = psChispas.main;
+            mainChispas.playOnAwake = false;
+            mainChispas.loop = false;
+            mainChispas.duration = 0.70f;
+            mainChispas.startLifetime = new ParticleSystem.MinMaxCurve(0.45f, 0.85f);
+            mainChispas.startSpeed = new ParticleSystem.MinMaxCurve(2.5f, 5.2f);
+            mainChispas.startSize = new ParticleSystem.MinMaxCurve(0.03f, 0.07f);
+            mainChispas.gravityModifier = 1.45f;
+            mainChispas.maxParticles = 160;
+            mainChispas.simulationSpace = ParticleSystemSimulationSpace.World;
+            mainChispas.startColor = new ParticleSystem.MinMaxGradient(
+                new Color(1f, 0.94f, 0.65f, 1f),
+                new Color(0.55f, 0.82f, 1f, 1f));
+
+            ParticleSystem.EmissionModule emisionChispas = psChispas.emission;
+            emisionChispas.enabled = true;
+            emisionChispas.rateOverTime = 0f;
+            emisionChispas.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0f, 105) });
+
+            ParticleSystem.ShapeModule shapeChispas = psChispas.shape;
+            shapeChispas.enabled = true;
+            shapeChispas.shapeType = ParticleSystemShapeType.Sphere;
+            shapeChispas.radius = 0.24f;
+
+            ParticleSystem.CollisionModule colisionChispas = psChispas.collision;
+            colisionChispas.enabled = true;
+            colisionChispas.type = ParticleSystemCollisionType.World;
+            colisionChispas.bounce = 0.45f;
+            colisionChispas.dampen = 0.22f;
+            colisionChispas.lifetimeLoss = 0.15f;
+
+            ParticleSystem.ColorOverLifetimeModule colorChispas = psChispas.colorOverLifetime;
+            colorChispas.enabled = true;
+            Gradient gradChispas = new Gradient();
+            gradChispas.SetKeys(
+                new GradientColorKey[]
+                {
+                    new GradientColorKey(new Color(0.85f, 0.95f, 1f), 0f),
+                    new GradientColorKey(new Color(1f, 0.75f, 0.22f), 0.45f),
+                    new GradientColorKey(new Color(1f, 0.35f, 0.05f), 1f)
+                },
+                new GradientAlphaKey[]
+                {
+                    new GradientAlphaKey(1f, 0f),
+                    new GradientAlphaKey(0.9f, 0.5f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            colorChispas.color = new ParticleSystem.MinMaxGradient(gradChispas);
+
+            ParticleSystemRenderer rendererChispas = chispasObj.GetComponent<ParticleSystemRenderer>();
+            rendererChispas.renderMode = ParticleSystemRenderMode.Stretch;
+            rendererChispas.velocityScale = 0.12f;
+            rendererChispas.lengthScale = 2.2f;
+            rendererChispas.sharedMaterial = assets.ChispasArco;
+
+            // ParticleSystem 2: Humo oscuro ascendente tras el fogonazo (~2.5 s)
+            GameObject humoObj = new GameObject("PS_HumoArco");
+            humoObj.transform.SetParent(efectos.transform, false);
+            psHumo = humoObj.AddComponent<ParticleSystem>();
+            ParticleSystem.MainModule mainHumo = psHumo.main;
+            mainHumo.playOnAwake = false;
+            mainHumo.loop = false;
+            mainHumo.duration = 1.6f;
+            mainHumo.startLifetime = new ParticleSystem.MinMaxCurve(1.8f, 2.5f);
+            mainHumo.startSpeed = new ParticleSystem.MinMaxCurve(0.25f, 0.75f);
+            mainHumo.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.42f);
+            mainHumo.gravityModifier = -0.18f;
+            mainHumo.maxParticles = 40;
+            mainHumo.simulationSpace = ParticleSystemSimulationSpace.World;
+            mainHumo.startColor = new Color(0.18f, 0.19f, 0.21f, 0.55f);
+
+            ParticleSystem.EmissionModule emisionHumo = psHumo.emission;
+            emisionHumo.enabled = true;
+            emisionHumo.rateOverTime = 0f;
+            emisionHumo.SetBursts(new ParticleSystem.Burst[] { new ParticleSystem.Burst(0.05f, 22) });
+
+            ParticleSystem.ShapeModule shapeHumo = psHumo.shape;
+            shapeHumo.enabled = true;
+            shapeHumo.shapeType = ParticleSystemShapeType.Sphere;
+            shapeHumo.radius = 0.26f;
+
+            ParticleSystem.SizeOverLifetimeModule sizeHumo = psHumo.sizeOverLifetime;
+            sizeHumo.enabled = true;
+            sizeHumo.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(new Keyframe(0f, 0.6f), new Keyframe(1f, 2.1f)));
+
+            ParticleSystem.ColorOverLifetimeModule colorHumo = psHumo.colorOverLifetime;
+            colorHumo.enabled = true;
+            Gradient gradHumo = new Gradient();
+            gradHumo.SetKeys(
+                new GradientColorKey[] { new GradientColorKey(new Color(0.22f, 0.23f, 0.25f), 0f), new GradientColorKey(new Color(0.12f, 0.12f, 0.14f), 1f) },
+                new GradientAlphaKey[] { new GradientAlphaKey(0.6f, 0f), new GradientAlphaKey(0.35f, 0.4f), new GradientAlphaKey(0f, 1f) });
+            colorHumo.color = new ParticleSystem.MinMaxGradient(gradHumo);
+
+            ParticleSystemRenderer rendererHumo = humoObj.GetComponent<ParticleSystemRenderer>();
+            rendererHumo.renderMode = ParticleSystemRenderMode.Billboard;
+            rendererHumo.sharedMaterial = assets.HumoArco;
+
+            // Luz puntual dinámica de arco eléctrico
+            GameObject luzObj = new GameObject("Luz_ArcoElectrico");
+            luzObj.transform.SetParent(efectos.transform, false);
+            luzObj.transform.localPosition = new Vector3(0f, 0f, -0.18f);
+            luzArco = luzObj.AddComponent<Light>();
+            luzArco.type = LightType.Point;
+            luzArco.color = new Color(0.60f, 0.85f, 1f, 1f);
+            luzArco.range = 7.5f;
+            luzArco.intensity = 0f;
+            luzArco.enabled = false;
+        }
+
+        private static AudioFeedbackTablero ConstruirAudioFeedback(GameObject managerObj, SimuladorTableroController controlador)
+        {
+            AudioSource fuenteZumbido = managerObj.AddComponent<AudioSource>();
+            AudioSource fuenteEfectos = managerObj.AddComponent<AudioSource>();
+            AudioFeedbackTablero audio = managerObj.AddComponent<AudioFeedbackTablero>();
+
+            SerializedObject serialized = new SerializedObject(audio);
+            serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_fuenteZumbido").objectReferenceValue = fuenteZumbido;
+            serialized.FindProperty("_fuenteEfectos").objectReferenceValue = fuenteEfectos;
+            serialized.FindProperty("frecuenciaRedHz").floatValue = 50f;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+
+            return audio;
+        }
+
+        private static GameObject CrearVisualRoot(Transform padre)
+        {
+            GameObject visualRoot = new GameObject("VisualRoot");
+            visualRoot.transform.SetParent(padre, false);
+            return visualRoot;
+        }
+
         private static void ConfigurarInteractuable(
             GameObject objeto,
+            Transform visualRoot,
             TipoElementoTablero tipoElemento,
             SimuladorTableroController controlador,
             XRInteractionManager interactionManager,
@@ -1013,6 +1558,7 @@ namespace TableroSimulador.Editor
             SerializedObject serialized = new SerializedObject(componente);
             serialized.FindProperty("_tipoElemento").enumValueIndex = (int)tipoElemento;
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_visualRoot").objectReferenceValue = visualRoot;
             serialized.FindProperty("_rendererObjetivo").objectReferenceValue = rendererObjetivo;
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
@@ -1039,6 +1585,9 @@ namespace TableroSimulador.Editor
             Renderer indicadorL1,
             Renderer indicadorL2,
             Renderer indicadorL3,
+            Renderer pilotoL1,
+            Renderer pilotoL2,
+            Renderer pilotoL3,
             Renderer[] renderersBarras)
         {
             SerializedObject serialized = new SerializedObject(feedbackVisual);
@@ -1050,6 +1599,9 @@ namespace TableroSimulador.Editor
             serialized.FindProperty("_indicadorFaseL1").objectReferenceValue = indicadorL1;
             serialized.FindProperty("_indicadorFaseL2").objectReferenceValue = indicadorL2;
             serialized.FindProperty("_indicadorFaseL3").objectReferenceValue = indicadorL3;
+            serialized.FindProperty("_pilotoCabeceraL1").objectReferenceValue = pilotoL1;
+            serialized.FindProperty("_pilotoCabeceraL2").objectReferenceValue = pilotoL2;
+            serialized.FindProperty("_pilotoCabeceraL3").objectReferenceValue = pilotoL3;
 
             SerializedProperty barrasProp = serialized.FindProperty("_renderersBarrasColectoras");
             barrasProp.arraySize = renderersBarras.Length;
@@ -1064,12 +1616,90 @@ namespace TableroSimulador.Editor
         private static void ConectarReferenciasDesktopInteractor(
             DesktopMouseInteractor interactor,
             Camera camara,
-            SimuladorTableroController controlador)
+            SimuladorTableroController controlador,
+            AudioFeedbackTablero audioFeedback)
         {
             SerializedObject serialized = new SerializedObject(interactor);
             serialized.FindProperty("_camara").objectReferenceValue = camara;
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_audioFeedback").objectReferenceValue = audioFeedback;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void ConectarReferenciasCamaraInspeccion(
+            CamaraInspeccionTablero camaraInspeccion,
+            SimuladorTableroController controlador)
+        {
+            SerializedObject serialized = new SerializedObject(camaraInspeccion);
+            serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_pivoteObjetivo").vector3Value = new Vector3(0f, 1.38f, 0.14f);
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void ConectarReferenciasEfectoAccidente(
+            EfectoAccidenteTablero efectoAccidente,
+            SimuladorTableroController controlador,
+            ParticleSystem psChispas,
+            ParticleSystem psHumo,
+            Light luzArco,
+            Transform camaraTransform,
+            Image flashHud)
+        {
+            SerializedObject serialized = new SerializedObject(efectoAccidente);
+            serialized.FindProperty("_controlador").objectReferenceValue = controlador;
+            serialized.FindProperty("_particulasChispas").objectReferenceValue = psChispas;
+            serialized.FindProperty("_particulasHumo").objectReferenceValue = psHumo;
+            serialized.FindProperty("_luzArco").objectReferenceValue = luzArco;
+            serialized.FindProperty("_camaraTransform").objectReferenceValue = camaraTransform;
+            serialized.FindProperty("_flashHud").objectReferenceValue = flashHud;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void ConectarReferenciasDetector(DetectorTensionVisual detector)
+        {
+            EditorUtility.SetDirty(detector);
+        }
+
+        private static void CrearPlacaTextoWorldSpace(
+            string nombre,
+            Transform padre,
+            Vector3 posicionLocal,
+            Vector3 rotacionEulerLocal,
+            float anchoMetros,
+            float altoMetros,
+            string textoContenido,
+            int tamanoFuente,
+            Color colorTexto,
+            TextAnchor alineacion)
+        {
+            GameObject obj = new GameObject(nombre, typeof(RectTransform));
+            obj.transform.SetParent(padre, false);
+            obj.transform.localPosition = posicionLocal;
+            obj.transform.localEulerAngles = rotacionEulerLocal;
+            obj.transform.localScale = new Vector3(0.001f, 0.001f, 0.001f);
+
+            RectTransform rect = (RectTransform)obj.transform;
+            rect.sizeDelta = new Vector2(anchoMetros * 1000f, altoMetros * 1000f);
+
+            Canvas canvas = obj.AddComponent<Canvas>();
+            canvas.renderMode = RenderMode.WorldSpace;
+
+            GameObject txtObj = new GameObject("Texto", typeof(RectTransform));
+            txtObj.transform.SetParent(obj.transform, false);
+            RectTransform txtRect = (RectTransform)txtObj.transform;
+            EstirarRect(txtRect);
+
+            Text txt = txtObj.AddComponent<Text>();
+            txt.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            txt.fontSize = tamanoFuente;
+            txt.fontStyle = FontStyle.Bold;
+            txt.color = colorTexto;
+            txt.alignment = alineacion;
+            txt.horizontalOverflow = HorizontalWrapMode.Wrap;
+            txt.verticalOverflow = VerticalWrapMode.Overflow;
+            txt.supportRichText = false;
+            txt.raycastTarget = false;
+            txt.text = textoContenido;
         }
 
         private static GameObject CrearPrimitivaVisual(
@@ -1103,78 +1733,6 @@ namespace TableroSimulador.Editor
             }
 
             return obj;
-        }
-
-        private static void AsegurarCarpetaMateriales()
-        {
-            if (!AssetDatabase.IsValidFolder("Assets/_Project"))
-            {
-                AssetDatabase.CreateFolder("Assets", "_Project");
-            }
-
-            if (!AssetDatabase.IsValidFolder("Assets/_Project/Materials"))
-            {
-                AssetDatabase.CreateFolder("Assets/_Project", "Materials");
-            }
-
-            if (!AssetDatabase.IsValidFolder(CarpetaMateriales))
-            {
-                AssetDatabase.CreateFolder("Assets/_Project/Materials", "TableroGreybox");
-            }
-        }
-
-        private static Material ObtenerOCrearMaterialUrp(string nombreArchivo, Color colorBase, float metallic, float smoothness)
-        {
-            string rutaAsset = CarpetaMateriales + "/" + nombreArchivo + ".mat";
-            Shader? shader = Shader.Find("Universal Render Pipeline/Lit");
-            if (shader == null)
-            {
-                throw new global::System.InvalidOperationException(
-                    "No se encontró el shader 'Universal Render Pipeline/Lit'. Verificá la configuración de URP.");
-            }
-
-            Material? existente = AssetDatabase.LoadAssetAtPath<Material>(rutaAsset);
-            if (existente != null)
-            {
-                existente.shader = shader;
-                existente.enableInstancing = true;
-                existente.EnableKeyword("_EMISSION");
-                EditorUtility.SetDirty(existente);
-                return existente;
-            }
-
-            Material material = new Material(shader);
-            material.name = nombreArchivo;
-            material.enableInstancing = true;
-
-            if (material.HasProperty("_BaseColor"))
-            {
-                material.SetColor("_BaseColor", colorBase);
-            }
-            else if (material.HasProperty("_Color"))
-            {
-                material.SetColor("_Color", colorBase);
-            }
-
-            if (material.HasProperty("_Metallic"))
-            {
-                material.SetFloat("_Metallic", metallic);
-            }
-
-            if (material.HasProperty("_Smoothness"))
-            {
-                material.SetFloat("_Smoothness", smoothness);
-            }
-
-            // Habilitar keyword _EMISSION para soportar resaltado por MaterialPropertyBlock en URP sin clonar materiales.
-            material.EnableKeyword("_EMISSION");
-            if (material.HasProperty("_EmissionColor"))
-            {
-                material.SetColor("_EmissionColor", Color.black);
-            }
-
-            AssetDatabase.CreateAsset(material, rutaAsset);
-            return material;
         }
     }
 }

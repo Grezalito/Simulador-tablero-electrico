@@ -31,6 +31,7 @@ namespace TableroSimulador.Presentation
                 _controlador.OnSimulacionReiniciada -= Reiniciar;
                 _controlador.OnAyudaMostrada -= MostrarAyuda;
             }
+            AsegurarArregloObjetivos();
             for (int i = 0; i < _elementos.Length; i++)
             {
                 _objetivos[i] = false;
@@ -40,6 +41,7 @@ namespace TableroSimulador.Presentation
 
         private void Update()
         {
+            AsegurarArregloObjetivos();
             float intensidad = 0.35f + 0.35f * (0.5f + 0.5f * Mathf.Sin((Time.unscaledTime - _inicioPulso) * 3f));
             for (int i = 0; i < _elementos.Length; i++)
                 if (_elementos[i] != null && _objetivos[i]) _elementos[i].SetIntensidadAyuda(intensidad);
@@ -60,13 +62,25 @@ namespace TableroSimulador.Presentation
 
         private void ActualizarObjetivos()
         {
-            bool guiado = _controlador != null && _controlador.SesionActiva && _controlador.ModoActual == ModoSimulacion.Guiado;
+            AsegurarArregloObjetivos();
+            bool guiado = _controlador != null
+                && _controlador.SesionActiva
+                && _controlador.ModoActual == ModoSimulacion.Guiado
+                && !_controlador.CondicionInseguraDetectada;
             for (int i = 0; i < _elementos.Length; i++)
             {
                 if (_elementos[i] == null) continue;
                 _objetivos[i] = guiado && EsObjetivo(_elementos[i].TipoElemento);
                 if (!guiado && (_controlador == null || !_controlador.SesionActiva)) _elementos[i].LimpiarResaltados();
                 else if (!_objetivos[i]) _elementos[i].SetIntensidadAyuda(0);
+            }
+        }
+
+        private void AsegurarArregloObjetivos()
+        {
+            if (_objetivos.Length != _elementos.Length)
+            {
+                _objetivos = new bool[_elementos.Length];
             }
         }
 

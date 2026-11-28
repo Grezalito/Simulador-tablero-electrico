@@ -22,6 +22,10 @@ namespace TableroSimulador.Presentation
         [Tooltip("Controlador del simulador para permitir el reinicio con la tecla R.")]
         private SimuladorTableroController? _controlador;
 
+        [SerializeField]
+        [Tooltip("Sistema de audio procedural para alternar silencio con la tecla M.")]
+        private AudioFeedbackTablero? _audioFeedback;
+
         [Header("Configuración de Raycast")]
         [SerializeField]
         [Tooltip("Distancia máxima de detección del raycast desde la cámara.")]
@@ -38,6 +42,10 @@ namespace TableroSimulador.Presentation
             if (_camara == null)
             {
                 _camara = GetComponent<Camera>();
+            }
+            if (_audioFeedback == null)
+            {
+                _audioFeedback = FindAnyObjectByType<AudioFeedbackTablero>();
             }
         }
 
@@ -67,6 +75,10 @@ namespace TableroSimulador.Presentation
             else if (teclado.hKey.wasPressedThisFrame)
             {
                 _controlador.SolicitarAyuda();
+            }
+            else if (teclado.mKey.wasPressedThisFrame && _audioFeedback != null)
+            {
+                _audioFeedback.AlternarAudio();
             }
         }
 

@@ -33,6 +33,29 @@ namespace TableroSimulador.Presentation
         [Tooltip("Ángulos locales de Euler cuando el seccionador está abierto (desenergizado).")]
         private Vector3 _rotacionSeccionadorAbierto = new Vector3(35f, 0f, 0f);
 
+        [SerializeField]
+        [Tooltip("Velocidad de interpolación suave de la palanca del seccionador.")]
+        private float _velocidadPalanca = 9f;
+
+        [Header("Cabecera - Pilotos Luminosos L1 / L2 / L3")]
+        [SerializeField]
+        private Renderer? _pilotoCabeceraL1;
+
+        [SerializeField]
+        private Renderer? _pilotoCabeceraL2;
+
+        [SerializeField]
+        private Renderer? _pilotoCabeceraL3;
+
+        [SerializeField]
+        private Color _colorPilotoEncendido = new Color(1f, 0.45f, 0.08f, 1f);
+
+        [SerializeField]
+        private Color _emisionPilotoEncendido = new Color(2.4f, 0.72f, 0.12f, 1f);
+
+        [SerializeField]
+        private Color _colorPilotoApagado = new Color(0.18f, 0.14f, 0.12f, 1f);
+
         [Header("Reglas 2, 4 y 5 - Elementos de Seguridad Activables")]
         [SerializeField]
         [Tooltip("Objeto 3D del candado y tarjeta de bloqueo (visible al completar Regla 2).")]
@@ -84,10 +107,29 @@ namespace TableroSimulador.Presentation
         private Color _emisionBarrasAccidente = new Color(1.2f, 0.12f, 0.05f, 1f);
 
         private MaterialPropertyBlock? _propertyBlock;
+        private Quaternion _rotacionObjetivoPalanca;
+        private bool _animarPalanca;
 
         private void Awake()
         {
             _propertyBlock = new MaterialPropertyBlock();
+            _rotacionObjetivoPalanca = Quaternion.Euler(_rotacionSeccionadorCerrado);
+        }
+
+        private void Update()
+        {
+            if (!_animarPalanca || _pivotePalancaSeccionador == null)
+            {
+                return;
+            }
+
+            float t = 1f - Mathf.Exp(-Mathf.Max(1f, _velocidadPalanca) * Time.deltaTime);
+            _pivotePalancaSeccionador.localRotation = Quaternion.Slerp(_pivotePalancaSeccionador.localRotation, _rotacionObjetivoPalanca, t);
+            if (Quaternion.Angle(_pivotePalancaSeccionador.localRotation, _rotacionObjetivoPalanca) <= 0.15f)
+            {
+                _pivotePalancaSeccionador.localRotation = _rotacionObjetivoPalanca;
+                _animarPalanca = false;
+            }
         }
 
         private void OnEnable()
@@ -99,6 +141,7 @@ namespace TableroSimulador.Presentation
                 _controlador.OnTensionDetectadaEnFase += ManejarTensionDetectadaEnFase;
                 _controlador.OnAccidenteOcurrido += ManejarAccidenteOcurrido;
                 _controlador.OnSimulacionReiniciada += SincronizarEstadoVisualInicial;
+                _controlador.OnEstadoActualizado += ActualizarPilotosCabecera;
             }
             SincronizarEstadoVisualActual();
         }
@@ -112,6 +155,7 @@ namespace TableroSimulador.Presentation
                 _controlador.OnTensionDetectadaEnFase -= ManejarTensionDetectadaEnFase;
                 _controlador.OnAccidenteOcurrido -= ManejarAccidenteOcurrido;
                 _controlador.OnSimulacionReiniciada -= SincronizarEstadoVisualInicial;
+                _controlador.OnEstadoActualizado -= ActualizarPilotosCabecera;
             }
         }
 
@@ -124,7 +168,15 @@ namespace TableroSimulador.Presentation
         {
             SincronizarEstadoVisualInicial();
             if (_controlador == null) return;
-            if (_controlador.SeccionadorAbierto) ManejarPasoCompletado(ReglaDeOro.CortarFuentesTension);
+            if (_controlador.SeccionadorAbierto)
+            {
+                ManejarPasoCompletado(ReglaDeOro.CortarFuentesTension);
+                if (_pivotePalancaSeccionador != null)
+                {
+                    _pivotePalancaSeccionador.localRotation = Quaternion.Euler(_rotacionSeccionadorAbierto);
+                    _animarPalanca = false;
+                }
+            }
             if (_controlador.BloqueoColocado) ManejarPasoCompletado(ReglaDeOro.BloquearYSeñalizar);
             if (_controlador.PuestaATierraColocada) ManejarPasoCompletado(ReglaDeOro.PonerATierraYEnCortocircuito);
             if (_controlador.ZonaDelimitada) ManejarPasoCompletado(ReglaDeOro.DelimitarYSeñalizarZona);
@@ -135,6 +187,7 @@ namespace TableroSimulador.Presentation
                 AplicarColorRenderer(ObtenerIndicadorFase(retorno.Value), _colorFaseConTensionDetectada, new Color(0.6f, 0.1f, 0.02f, 1f));
             if (_controlador.EstadoActual == EstadoSimulacion.FallidaPorAccidente)
                 AplicarColorBarras(_colorBarrasAccidente, _emisionBarrasAccidente);
+            ActualizarPilotosCabecera();
         }
 
         /// <summary>
@@ -142,9 +195,11 @@ namespace TableroSimulador.Presentation
         /// </summary>
         public void SincronizarEstadoVisualInicial()
         {
+            _animarPalanca = false;
+            _rotacionObjetivoPalanca = Quaternion.Euler(_rotacionSeccionadorCerrado);
             if (_pivotePalancaSeccionador != null)
             {
-                _pivotePalancaSeccionador.localEulerAngles = _rotacionSeccionadorCerrado;
+                _pivotePalancaSeccionador.localRotation = _rotacionObjetivoPalanca;
             }
 
             if (_visualCandadoYTarjeta != null)
@@ -166,6 +221,7 @@ namespace TableroSimulador.Presentation
             AplicarColorRenderer(_indicadorFaseL2, _colorFasePendiente, Color.black);
             AplicarColorRenderer(_indicadorFaseL3, _colorFasePendiente, Color.black);
             AplicarColorBarras(_colorBarrasNormal, Color.black);
+            ActualizarPilotosCabecera();
         }
 
         private void ManejarPasoCompletado(ReglaDeOro regla)
@@ -173,15 +229,14 @@ namespace TableroSimulador.Presentation
             switch (regla)
             {
                 case ReglaDeOro.CortarFuentesTension:
-                    if (_pivotePalancaSeccionador != null)
-                    {
-                        _pivotePalancaSeccionador.localEulerAngles = _rotacionSeccionadorAbierto;
-                    }
+                    _rotacionObjetivoPalanca = Quaternion.Euler(_rotacionSeccionadorAbierto);
+                    _animarPalanca = true;
 
                     // Si alguna fase quedó en alerta roja por medición previa con tensión, vuelve a pendiente.
                     AplicarColorRenderer(_indicadorFaseL1, _colorFasePendiente, Color.black);
                     AplicarColorRenderer(_indicadorFaseL2, _colorFasePendiente, Color.black);
                     AplicarColorRenderer(_indicadorFaseL3, _colorFasePendiente, Color.black);
+                    ActualizarPilotosCabecera();
                     break;
 
                 case ReglaDeOro.BloquearYSeñalizar:
@@ -255,6 +310,26 @@ namespace TableroSimulador.Presentation
             {
                 AplicarColorRenderer(_renderersBarrasColectoras[i], colorBase, colorEmision);
             }
+        }
+
+        private void ActualizarPilotosCabecera()
+        {
+            bool abierto = _controlador != null && _controlador.SeccionadorAbierto;
+            FaseElectrica? faseRetorno = null;
+            if (_controlador != null
+                && _controlador.EscenarioActual.Tipo == TipoEscenario.FallaRetornoTension
+                && _controlador.EscenarioActual.FaseConRetorno.HasValue)
+            {
+                faseRetorno = _controlador.EscenarioActual.FaseConRetorno.Value;
+            }
+
+            bool l1Encendida = !abierto || (faseRetorno.HasValue && faseRetorno.Value == FaseElectrica.L1);
+            bool l2Encendida = !abierto || (faseRetorno.HasValue && faseRetorno.Value == FaseElectrica.L2);
+            bool l3Encendida = !abierto || (faseRetorno.HasValue && faseRetorno.Value == FaseElectrica.L3);
+
+            AplicarColorRenderer(_pilotoCabeceraL1, l1Encendida ? _colorPilotoEncendido : _colorPilotoApagado, l1Encendida ? _emisionPilotoEncendido : Color.black);
+            AplicarColorRenderer(_pilotoCabeceraL2, l2Encendida ? _colorPilotoEncendido : _colorPilotoApagado, l2Encendida ? _emisionPilotoEncendido : Color.black);
+            AplicarColorRenderer(_pilotoCabeceraL3, l3Encendida ? _colorPilotoEncendido : _colorPilotoApagado, l3Encendida ? _emisionPilotoEncendido : Color.black);
         }
 
         private void AplicarColorRenderer(Renderer? renderer, Color colorBase, Color colorEmision)
