@@ -1,5 +1,8 @@
+#nullable enable
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.UI;
 
 namespace TableroSimulador.Presentation
 {
@@ -7,6 +10,7 @@ namespace TableroSimulador.Presentation
     /// Interactor de escritorio basado exclusivamente en el New Input System (<see cref="Mouse.current"/> y
     /// <see cref="Keyboard.current"/>) para probar la simulación con mouse y teclado desde la Main Camera.
     /// </summary>
+    [DefaultExecutionOrder(100)]
     public sealed class DesktopMouseInteractor : MonoBehaviour
     {
         [Header("Referencias")]
@@ -44,25 +48,35 @@ namespace TableroSimulador.Presentation
 
         private void Update()
         {
-            ProcesarTecladoReinicio();
+            ProcesarAtajos();
             ProcesarCursorEInteraccion();
         }
 
-        private void ProcesarTecladoReinicio()
+        private void ProcesarAtajos()
         {
             Keyboard? teclado = Keyboard.current;
-            if (teclado != null && teclado.rKey.wasPressedThisFrame && _controlador != null)
+            if (teclado == null || _controlador == null || !_controlador.SesionActiva) return;
+            GameObject? seleccionado = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
+            if (seleccionado != null && seleccionado.GetComponentInParent<InputField>() != null) return;
+
+            if (teclado.rKey.wasPressedThisFrame)
             {
                 LimpiarResaltadoActual();
                 _controlador.ReiniciarSimulacion();
+            }
+            else if (teclado.hKey.wasPressedThisFrame)
+            {
+                _controlador.SolicitarAyuda();
             }
         }
 
         private void ProcesarCursorEInteraccion()
         {
             Mouse? mouse = Mouse.current;
-            if (mouse == null || _camara == null)
+            if (mouse == null || _camara == null || _controlador == null || !_controlador.SesionActiva
+                || (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
             {
+                LimpiarResaltadoActual();
                 return;
             }
 
@@ -73,6 +87,7 @@ namespace TableroSimulador.Presentation
             if (Physics.Raycast(rayo, out RaycastHit impacto, _distanciaMaximaRaycast, _capasInteractuables))
             {
                 elementoDetectado = impacto.collider.GetComponentInParent<ElementoTableroInteractuable>();
+                if (elementoDetectado != null && !elementoDetectado.isActiveAndEnabled) elementoDetectado = null;
             }
 
             ActualizarResaltado(elementoDetectado);

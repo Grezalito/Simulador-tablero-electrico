@@ -1,15 +1,10 @@
+#nullable enable
 using UnityEngine;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 
 namespace TableroSimulador.Presentation
 {
-    /// <summary>
-    /// Componente unificado para elementos interactuables del tablero eléctrico.
-    /// Funciona nativamente en VR mediante XRI 3.x (<see cref="XRSimpleInteractable"/>) y en escritorio
-    /// mediante el método público <see cref="Interactuar"/>.
-    /// Utiliza <see cref="MaterialPropertyBlock"/> para resaltado visual sin instanciar materiales (óptimo para Quest).
-    /// </summary>
     [RequireComponent(typeof(Collider))]
     [RequireComponent(typeof(XRSimpleInteractable))]
     public sealed class ElementoTableroInteractuable : MonoBehaviour
@@ -19,66 +14,41 @@ namespace TableroSimulador.Presentation
         private static readonly int LegacyColorId = Shader.PropertyToID("_Color");
 
         [Header("Identificación y Controlador")]
-        [SerializeField]
-        [Tooltip("Elemento funcional del tablero que representa este objeto 3D.")]
-        private TipoElementoTablero _tipoElemento = TipoElementoTablero.SeccionadorPrincipal;
-
-        [SerializeField]
-        [Tooltip("Controlador principal del simulador al cual se delega la interacción.")]
-        private SimuladorTableroController? _controlador;
-
-        [Header("Resaltado Visual (MaterialPropertyBlock / URP)")]
-        [SerializeField]
-        [Tooltip("Renderer que recibirá el resaltado al apuntar. Si está vacío, se busca en el objeto o sus hijos.")]
-        private Renderer? _rendererObjetivo;
-
-        [SerializeField]
-        [Tooltip("Color de emisión aplicado al resaltar en materiales URP con _EMISSION habilitado.")]
-        private Color _colorEmisionResaltado = new Color(0.55f, 0.42f, 0.08f, 1f);
-
-        [SerializeField]
-        [Tooltip("Tinte alternativo sobre _BaseColor si el material no tiene _EMISSION habilitado.")]
-        private Color _colorResaltadoFallback = new Color(1f, 0.9f, 0.45f, 1f);
-
-        [SerializeField]
-        [Tooltip("Si está activo, resalta automáticamente el objeto al recibir hover de un interactor XR.")]
-        private bool _resaltarEnHoverXR = true;
+        [SerializeField] private TipoElementoTablero _tipoElemento = TipoElementoTablero.SeccionadorPrincipal;
+        [SerializeField] private SimuladorTableroController? _controlador;
+        [Header("Resaltado Visual")]
+        [SerializeField] private Renderer? _rendererObjetivo;
+        [SerializeField] private Color _colorEmisionResaltado = new Color(0.55f, 0.42f, 0.08f, 1f);
+        [SerializeField] private Color _colorResaltadoFallback = new Color(1f, 0.9f, 0.45f, 1f);
+        [SerializeField] private bool _resaltarEnHoverXR = true;
 
         private XRSimpleInteractable? _xrInteractable;
         private MaterialPropertyBlock? _propertyBlock;
-        private bool _resaltadoActivo;
-        private bool _usoFallbackColorBase;
-        private Color _colorBasePrevioAlResaltado;
+        private bool _hoverDesktop;
+        private bool _hoverXR;
+        private float _intensidadAyuda;
+        private Color _colorEstado;
+        private Color _emisionEstado;
+        private bool _estadoVisualInicializado;
+        private bool _soportaEmision;
+        private int _colorId;
 
-        /// <summary>Tipo de elemento del tablero configurado para este interactuable.</summary>
-        public TipoElementoTablero TipoElemento
-        {
-            get { return _tipoElemento; }
-        }
+        public TipoElementoTablero TipoElemento => _tipoElemento;
 
         private void Awake()
         {
             _xrInteractable = GetComponent<XRSimpleInteractable>();
-
-            if (_rendererObjetivo == null)
-            {
-                _rendererObjetivo = GetComponentInChildren<Renderer>();
-            }
-
-            _propertyBlock = new MaterialPropertyBlock();
+            InicializarEstadoVisual();
         }
 
         private void OnEnable()
         {
-            if (_xrInteractable != null)
+            if (_xrInteractable == null) return;
+            _xrInteractable.selectEntered.AddListener(ManejarSelectEnteredXR);
+            if (_resaltarEnHoverXR)
             {
-                _xrInteractable.selectEntered.AddListener(ManejarSelectEnteredXR);
-
-                if (_resaltarEnHoverXR)
-                {
-                    _xrInteractable.hoverEntered.AddListener(ManejarHoverEnteredXR);
-                    _xrInteractable.hoverExited.AddListener(ManejarHoverExitedXR);
-                }
+                _xrInteractable.hoverEntered.AddListener(ManejarHoverEnteredXR);
+                _xrInteractable.hoverExited.AddListener(ManejarHoverExitedXR);
             }
         }
 
@@ -90,117 +60,90 @@ namespace TableroSimulador.Presentation
                 _xrInteractable.hoverEntered.RemoveListener(ManejarHoverEnteredXR);
                 _xrInteractable.hoverExited.RemoveListener(ManejarHoverExitedXR);
             }
-
-            if (_resaltadoActivo)
-            {
-                SetResaltado(false);
-            }
+            LimpiarResaltados();
         }
 
-        /// <summary>
-        /// Ejecuta la acción correspondiente a este elemento del tablero.
-        /// Invocado tanto por XR Interaction Toolkit (VR) como por <see cref="DesktopMouseInteractor"/> (escritorio).
-        /// </summary>
         public void Interactuar()
         {
-            if (_controlador == null)
-            {
-                Debug.LogWarning(
-                    "[ElementoTableroInteractuable] No hay SimuladorTableroController asignado en '" + name + "'.",
-                    this);
-                return;
-            }
-
-            _controlador.EjecutarAccionPorElemento(_tipoElemento);
+            if (isActiveAndEnabled && _controlador != null && _controlador.SesionActiva)
+                _controlador.EjecutarAccionPorElemento(_tipoElemento);
         }
 
-        /// <summary>
-        /// Activa o desactiva el resaltado visual usando <see cref="MaterialPropertyBlock"/> sin clonar materiales
-        /// y preservando el color de estado asignado por <see cref="FeedbackVisualTablero"/>.
-        /// </summary>
         public void SetResaltado(bool activo)
         {
-            if (_resaltadoActivo == activo)
-            {
-                return;
-            }
+            if (_hoverDesktop == activo) return;
+            _hoverDesktop = activo;
+            AplicarComposicionVisual();
+        }
 
-            _resaltadoActivo = activo;
+        public void SetIntensidadAyuda(float intensidad)
+        {
+            if (Mathf.Approximately(_intensidadAyuda, intensidad)) return;
+            _intensidadAyuda = Mathf.Clamp01(intensidad);
+            AplicarComposicionVisual();
+        }
 
-            if (_rendererObjetivo == null)
-            {
-                return;
-            }
+        public void LimpiarResaltados()
+        {
+            _hoverDesktop = false;
+            _hoverXR = false;
+            _intensidadAyuda = 0;
+            AplicarComposicionVisual();
+        }
 
-            if (_propertyBlock == null)
-            {
-                _propertyBlock = new MaterialPropertyBlock();
-            }
+        public bool AplicarColorEstado(Renderer objetivo, Color colorBase, Color emision)
+        {
+            InicializarEstadoVisual();
+            if (objetivo != _rendererObjetivo) return false;
+            _colorEstado = colorBase;
+            _emisionEstado = emision;
+            AplicarComposicionVisual();
+            return true;
+        }
 
-            Material? materialCompartido = _rendererObjetivo.sharedMaterial;
-            bool soportaEmision = materialCompartido != null && materialCompartido.IsKeywordEnabled("_EMISSION");
-
+        private void InicializarEstadoVisual()
+        {
+            if (_estadoVisualInicializado) return;
+            if (_rendererObjetivo == null) _rendererObjetivo = GetComponentInChildren<Renderer>();
+            if (_rendererObjetivo == null) return;
+            _propertyBlock = new MaterialPropertyBlock();
             _rendererObjetivo.GetPropertyBlock(_propertyBlock);
+            Material material = _rendererObjetivo.sharedMaterial;
+            _colorId = material != null && material.HasProperty(BaseColorId) ? BaseColorId : LegacyColorId;
+            _colorEstado = _propertyBlock.HasColor(_colorId) ? _propertyBlock.GetColor(_colorId)
+                : material != null && material.HasProperty(_colorId) ? material.GetColor(_colorId) : Color.white;
+            _emisionEstado = _propertyBlock.HasColor(EmissionColorId) ? _propertyBlock.GetColor(EmissionColorId)
+                : material != null && material.HasProperty(EmissionColorId) ? material.GetColor(EmissionColorId) : Color.black;
+            _soportaEmision = material != null && material.IsKeywordEnabled("_EMISSION");
+            _estadoVisualInicializado = true;
+        }
 
-            if (activo)
-            {
-                _propertyBlock.SetColor(EmissionColorId, _colorEmisionResaltado);
-
-                if (!soportaEmision && materialCompartido != null)
-                {
-                    int colorId = ObtenerColorPropertyId(materialCompartido);
-                    _colorBasePrevioAlResaltado = ObtenerColorActual(_propertyBlock, materialCompartido, colorId);
-                    _propertyBlock.SetColor(colorId, Color.Lerp(_colorBasePrevioAlResaltado, _colorResaltadoFallback, 0.5f));
-                    _usoFallbackColorBase = true;
-                }
-                else
-                {
-                    _usoFallbackColorBase = false;
-                }
-            }
-            else
-            {
-                _propertyBlock.SetColor(EmissionColorId, Color.black);
-
-                if (_usoFallbackColorBase && materialCompartido != null)
-                {
-                    int colorId = ObtenerColorPropertyId(materialCompartido);
-                    _propertyBlock.SetColor(colorId, _colorBasePrevioAlResaltado);
-                    _usoFallbackColorBase = false;
-                }
-            }
-
+        private void AplicarComposicionVisual()
+        {
+            InicializarEstadoVisual();
+            if (_rendererObjetivo == null || _propertyBlock == null) return;
+            bool hover = (_hoverDesktop || _hoverXR) && _controlador != null && _controlador.SesionActiva;
+            Color ayuda = new Color(0.08f, 0.65f, 1f, 1f) * _intensidadAyuda;
+            _rendererObjetivo.GetPropertyBlock(_propertyBlock);
+            _propertyBlock.SetColor(EmissionColorId, _emisionEstado + ayuda + (hover ? _colorEmisionResaltado : Color.black));
+            Color colorBase = _colorEstado;
+            if (!_soportaEmision)
+                colorBase = Color.Lerp(_colorEstado, hover ? _colorResaltadoFallback : Color.cyan,
+                    hover ? 0.5f : _intensidadAyuda * 0.4f);
+            _propertyBlock.SetColor(_colorId, colorBase);
             _rendererObjetivo.SetPropertyBlock(_propertyBlock);
         }
 
-        private void ManejarSelectEnteredXR(SelectEnterEventArgs args)
-        {
-            Interactuar();
-        }
-
+        private void ManejarSelectEnteredXR(SelectEnterEventArgs args) { Interactuar(); }
         private void ManejarHoverEnteredXR(HoverEnterEventArgs args)
         {
-            SetResaltado(true);
+            _hoverXR = true;
+            AplicarComposicionVisual();
         }
-
         private void ManejarHoverExitedXR(HoverExitEventArgs args)
         {
-            SetResaltado(false);
-        }
-
-        private static int ObtenerColorPropertyId(Material material)
-        {
-            return material.HasProperty(BaseColorId) ? BaseColorId : LegacyColorId;
-        }
-
-        private static Color ObtenerColorActual(MaterialPropertyBlock block, Material material, int colorId)
-        {
-            if (block.HasColor(colorId))
-            {
-                return block.GetColor(colorId);
-            }
-
-            return material.HasProperty(colorId) ? material.GetColor(colorId) : Color.white;
+            _hoverXR = _xrInteractable != null && _xrInteractable.isHovered;
+            AplicarComposicionVisual();
         }
     }
 }

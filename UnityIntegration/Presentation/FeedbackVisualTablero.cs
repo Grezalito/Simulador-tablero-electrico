@@ -1,3 +1,4 @@
+#nullable enable
 using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Models;
 using UnityEngine;
@@ -99,6 +100,7 @@ namespace TableroSimulador.Presentation
                 _controlador.OnAccidenteOcurrido += ManejarAccidenteOcurrido;
                 _controlador.OnSimulacionReiniciada += SincronizarEstadoVisualInicial;
             }
+            SincronizarEstadoVisualActual();
         }
 
         private void OnDisable()
@@ -115,7 +117,24 @@ namespace TableroSimulador.Presentation
 
         private void Start()
         {
+            SincronizarEstadoVisualActual();
+        }
+
+        private void SincronizarEstadoVisualActual()
+        {
             SincronizarEstadoVisualInicial();
+            if (_controlador == null) return;
+            if (_controlador.SeccionadorAbierto) ManejarPasoCompletado(ReglaDeOro.CortarFuentesTension);
+            if (_controlador.BloqueoColocado) ManejarPasoCompletado(ReglaDeOro.BloquearYSeñalizar);
+            if (_controlador.PuestaATierraColocada) ManejarPasoCompletado(ReglaDeOro.PonerATierraYEnCortocircuito);
+            if (_controlador.ZonaDelimitada) ManejarPasoCompletado(ReglaDeOro.DelimitarYSeñalizarZona);
+            foreach (FaseElectrica fase in _controlador.FasesVerificadas)
+                AplicarColorRenderer(ObtenerIndicadorFase(fase), _colorFaseVerificadaSinTension, new Color(0.05f, 0.25f, 0.08f, 1f));
+            FaseElectrica? retorno = _controlador.EscenarioActual.FaseConRetorno;
+            if (_controlador.CondicionInseguraDetectada && retorno.HasValue)
+                AplicarColorRenderer(ObtenerIndicadorFase(retorno.Value), _colorFaseConTensionDetectada, new Color(0.6f, 0.1f, 0.02f, 1f));
+            if (_controlador.EstadoActual == EstadoSimulacion.FallidaPorAccidente)
+                AplicarColorBarras(_colorBarrasAccidente, _emisionBarrasAccidente);
         }
 
         /// <summary>
@@ -249,6 +268,9 @@ namespace TableroSimulador.Presentation
             {
                 _propertyBlock = new MaterialPropertyBlock();
             }
+
+            ElementoTableroInteractuable? elemento = renderer.GetComponentInParent<ElementoTableroInteractuable>();
+            if (elemento != null && elemento.AplicarColorEstado(renderer, colorBase, colorEmision)) return;
 
             renderer.GetPropertyBlock(_propertyBlock);
 

@@ -4,7 +4,9 @@
     "references": [
         "TableroSimulador.Domain",
         "TableroSimulador.Presentation",
-        "Unity.XR.Interaction.Toolkit"
+        "Unity.XR.Interaction.Toolkit",
+        "UnityEngine.UI",
+        "Unity.InputSystem"
     ],
     "includePlatforms": [
         "Editor"
