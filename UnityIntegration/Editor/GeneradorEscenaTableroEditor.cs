@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.IO;
 using Object = UnityEngine.Object;
 using TableroSimulador.Presentation;
 using UnityEditor;
@@ -37,10 +38,19 @@ namespace TableroSimulador.Editor
 
             // Incluye raíces inactivas y no toca Canvas ni sistemas de otras escenas.
             Scene escena = SceneManager.GetActiveScene();
+            // Reutilizar el ReflectionProbe existente evita un NullReferenceException en ReflectionProbeManager de URP 17 al destruirlo y recrearlo en el mismo MenuItem.
+            ReflectionProbe? probeReutilizable = BuscarEnEscena<ReflectionProbe>(escena, true);
+            if (probeReutilizable != null)
+            {
+                probeReutilizable.transform.SetParent(null, true);
+            }
+
             foreach (GameObject raizExistente in escena.GetRootGameObjects())
             {
                 if (raizExistente.name == NombreRaizEscena)
+                {
                     Undo.DestroyObjectImmediate(raizExistente);
+                }
             }
 
             AssetsIndustrialesGenerados assets = GeneradorAssetsIndustrialesEditor.GenerarTodo();
@@ -51,9 +61,9 @@ namespace TableroSimulador.Editor
             // 1. XRInteractionManager (requerido por XRI 3.x)
             XRInteractionManager interactionManager = AsegurarXRInteractionManager(raiz.transform);
 
-            // 2. Iluminación direccional, Post-Processing ACES/Bloom y Reflection Probe
+            // 2. Iluminación direccional, HDRI IBL, Post-Processing ACES/Bloom y Reflection Probe
             AsegurarIluminacion(raiz.transform);
-            ConstruirPostProcessYReflectionProbe(raiz.transform, assets.PostProcessProfile);
+            ConstruirPostProcessYReflectionProbe(raiz.transform, assets, probeReutilizable);
 
             // 3. Controlador central + Feedback visual + Ayuda + VFX + Audio
             GameObject managerObj = new GameObject("SimuladorManager");
@@ -168,11 +178,14 @@ namespace TableroSimulador.Editor
             DesktopMouseInteractor mouseInteractor = ObtenerOAgregar<DesktopMouseInteractor>(camaraPrincipal.gameObject);
             CamaraInspeccionTablero camaraInspeccion = ObtenerOAgregar<CamaraInspeccionTablero>(camaraPrincipal.gameObject);
 
-            // 13. EventSystem y HUD uGUI (conservar AsegurarEventSystem intacto)
-            AsegurarEventSystem(raiz.transform);
-            ConstruirHud(raiz.transform, controlador, audioFeedback, out Image flashAccidente);
+            // 13. Marcador 3D flotante de guía (solo Modo Guiado)
+            Transform marcadorGuia = ConstruirMarcadorGuia3D(entorno.transform, assets, out Renderer[] renderersMarcadorGuia);
 
-            // 14. Cablear todas las referencias serializadas
+            // 14. EventSystem y HUD uGUI (conservar AsegurarEventSystem intacto)
+            AsegurarEventSystem(raiz.transform);
+            ConstruirHud(raiz.transform, controlador, mouseInteractor, audioFeedback, out Image flashAccidente);
+
+            // 15. Cablear todas las referencias serializadas
             ConectarReferenciasControlador(controlador, feedbackVisual, exportador);
             ConectarReferenciasFeedbackVisual(
                 feedbackVisual,
@@ -202,6 +215,8 @@ namespace TableroSimulador.Editor
 
             SerializedObject ayudaSerializada = new SerializedObject(resaltador);
             ayudaSerializada.FindProperty("_controlador").objectReferenceValue = controlador;
+            ayudaSerializada.FindProperty("_marcadorGuia3D").objectReferenceValue = marcadorGuia;
+            AsignarArrayReferencias(ayudaSerializada, "_renderersMarcadorGuia", renderersMarcadorGuia);
             AsignarArrayReferencias(
                 ayudaSerializada,
                 "_elementos",
@@ -252,35 +267,63 @@ namespace TableroSimulador.Editor
 
             GameObject luzObj = new GameObject("Directional Light");
             luzObj.transform.SetParent(padre, false);
-            luzObj.transform.rotation = Quaternion.Euler(42f, -26f, 0f);
+            luzObj.transform.rotation = Quaternion.Euler(36f, -18f, 0f);
 
             Light luz = luzObj.AddComponent<Light>();
             luz.type = LightType.Directional;
-            luz.intensity = 1.05f;
+            luz.intensity = 0.65f;
             luz.color = new Color(1f, 0.96f, 0.91f, 1f);
             luz.shadows = LightShadows.Soft;
         }
 
-        private static void ConstruirPostProcessYReflectionProbe(Transform padre, VolumeProfile profile)
+        private static void ConstruirPostProcessYReflectionProbe(
+            Transform padre,
+            AssetsIndustrialesGenerados assets,
+            ReflectionProbe? probeExistente = null)
         {
             GameObject volumeObj = new GameObject("PostProcess_GlobalVolume");
             volumeObj.transform.SetParent(padre, false);
             Volume volume = volumeObj.AddComponent<Volume>();
             volume.isGlobal = true;
             volume.priority = 1f;
-            volume.sharedProfile = profile;
+            volume.sharedProfile = assets.PostProcessProfile;
 
-            GameObject probeObj = new GameObject("ReflectionProbe_Tablero");
-            probeObj.transform.SetParent(padre, false);
-            probeObj.transform.localPosition = new Vector3(0f, 1.45f, -0.75f);
-            ReflectionProbe probe = probeObj.AddComponent<ReflectionProbe>();
+            if (assets.SkyboxIndustrial != null)
+            {
+                RenderSettings.skybox = assets.SkyboxIndustrial;
+                RenderSettings.ambientMode = AmbientMode.Skybox;
+                RenderSettings.ambientIntensity = 0.78f;
+                RenderSettings.reflectionIntensity = 0.95f;
+                RenderSettings.defaultReflectionMode = DefaultReflectionMode.Skybox;
+                DynamicGI.UpdateEnvironment();
+            }
+
+            ReflectionProbe probe;
+            if (probeExistente != null)
+            {
+                probe = probeExistente;
+                probe.gameObject.name = "ReflectionProbe_Tablero";
+                probe.gameObject.SetActive(true);
+            }
+            else
+            {
+                GameObject probeObj = new GameObject("ReflectionProbe_Tablero");
+                probe = probeObj.AddComponent<ReflectionProbe>();
+            }
+
+            probe.transform.SetParent(padre, false);
+            probe.transform.localPosition = new Vector3(0f, 1.45f, -0.75f);
+            probe.transform.localRotation = Quaternion.identity;
+            probe.transform.localScale = Vector3.one;
+            probe.enabled = true;
             probe.mode = ReflectionProbeMode.Realtime;
             probe.refreshMode = ReflectionProbeRefreshMode.OnAwake;
             probe.timeSlicingMode = ReflectionProbeTimeSlicingMode.AllFacesAtOnce;
+            probe.clearFlags = ReflectionProbeClearFlags.Skybox;
             probe.boxProjection = true;
-            probe.size = new Vector3(7f, 4.2f, 5f);
+            probe.size = new Vector3(8.5f, 4.4f, 6.0f);
             probe.center = Vector3.zero;
-            probe.intensity = 0.85f;
+            probe.intensity = 1.0f;
             probe.resolution = 256;
         }
 
@@ -301,11 +344,13 @@ namespace TableroSimulador.Editor
                 camObj.AddComponent<AudioListener>();
             }
 
-            camara.transform.position = new Vector3(0f, 1.58f, -2.23f);
-            camara.transform.LookAt(new Vector3(0f, 1.38f, 0.14f));
+            Vector3 pivote = new Vector3(0f, 1.24f, 0.14f);
+            Quaternion rotacion = Quaternion.Euler(6f, 0f, 0f);
+            camara.transform.position = pivote + rotacion * new Vector3(0f, 0f, -3.45f);
+            camara.transform.LookAt(pivote);
             camara.nearClipPlane = 0.05f;
             camara.farClipPlane = 100f;
-            camara.fieldOfView = 58f;
+            camara.fieldOfView = 56f;
 
             UniversalAdditionalCameraData camData = ObtenerOAgregar<UniversalAdditionalCameraData>(camara.gameObject);
             camData.renderPostProcessing = true;
@@ -432,6 +477,7 @@ namespace TableroSimulador.Editor
         private static void ConstruirHud(
             Transform padre,
             SimuladorTableroController controlador,
+            DesktopMouseInteractor mouseInteractor,
             AudioFeedbackTablero audioFeedback,
             out Image flashAccidente)
         {
@@ -447,6 +493,7 @@ namespace TableroSimulador.Editor
             escala.matchWidthOrHeight = 0.5f;
             rect.gameObject.AddComponent<GraphicRaycaster>();
             SimuladorHudController hud = rect.gameObject.AddComponent<SimuladorHudController>();
+            TooltipInteractuableHud tooltipHud = rect.gameObject.AddComponent<TooltipInteractuableHud>();
 
             flashAccidente = CrearImagen("Flash_Accidente", rect, 0, 0, 0, 0, new Color(0.85f, 0.94f, 1f, 0f));
             EstirarRect(flashAccidente.rectTransform);
@@ -454,13 +501,18 @@ namespace TableroSimulador.Editor
             flashAccidente.gameObject.SetActive(false);
 
             SerializedObject serialized = new SerializedObject(hud);
+            SerializedObject serializedTooltip = new SerializedObject(tooltipHud);
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
             serialized.FindProperty("_audioFeedback").objectReferenceValue = audioFeedback;
             serialized.FindProperty("_flashAccidente").objectReferenceValue = flashAccidente;
+            serializedTooltip.FindProperty("_controlador").objectReferenceValue = controlador;
+            serializedTooltip.FindProperty("_interactor").objectReferenceValue = mouseInteractor;
+            serializedTooltip.FindProperty("_canvasRect").objectReferenceValue = rect;
             ConstruirPantallaInicio(rect, serialized);
-            ConstruirPantallaEnVivo(rect, serialized);
+            ConstruirPantallaEnVivo(rect, serialized, serializedTooltip);
             ConstruirPantallaCierre(rect, serialized);
             serialized.ApplyModifiedPropertiesWithoutUndo();
+            serializedTooltip.ApplyModifiedPropertiesWithoutUndo();
             // Todas las referencias quedan listas antes de cualquier OnEnable del HUD.
             rect.gameObject.SetActive(true);
         }
@@ -506,75 +558,118 @@ namespace TableroSimulador.Editor
             hud.FindProperty("_iniciar").objectReferenceValue = iniciar;
         }
 
-        private static void ConstruirPantallaEnVivo(Transform canvas, SerializedObject hud)
+        private static void ConstruirPantallaEnVivo(Transform canvas, SerializedObject hud, SerializedObject tooltip)
         {
             // Sin Image en la raíz: los raycasts del mouse atraviesan el centro del HUD.
             RectTransform pantalla = CrearRect("Pantalla_EnVivo", canvas, 0, 0, 0, 0);
             EstirarRect(pantalla);
-            Image superior = CrearImagen("Franja_Superior", pantalla, 0, 0, 0, 160, EstiloHud.Panel);
-            EstirarHorizontal(superior.rectTransform, 0, 160);
-            Text contexto = CrearTexto("Contexto", superior.transform, "GUIADO / Maniobra Estándar", 0, 0, 0, 48, 24);
-            EstirarHorizontal(contexto.rectTransform, 16, 48, 28, 860);
+            Image superior = CrearImagen("Franja_Superior", pantalla, 0, 0, 0, 116, EstiloHud.Panel);
+            EstirarHorizontal(superior.rectTransform, 0, 116);
+            Text contexto = CrearTexto("Contexto", superior.transform, "GUIADO / Maniobra Estándar", 0, 0, 0, 38, 22);
+            EstirarHorizontal(contexto.rectTransform, 10, 38, 28, 860);
 
-            Button botonAudio = CrearBoton("Boton_Audio", superior.transform, "Audio: ON [M]", 0, 0, 210, 44, EstiloHud.Control);
+            Button botonAudio = CrearBoton("Boton_Audio", superior.transform, "Audio: ON [M]", 0, 0, 196, 36, EstiloHud.Control);
             RectTransform rectAudio = (RectTransform)botonAudio.transform;
             rectAudio.anchorMin = rectAudio.anchorMax = Vector2.one;
             rectAudio.pivot = Vector2.one;
-            rectAudio.anchoredPosition = new Vector2(-612, -16);
+            rectAudio.anchoredPosition = new Vector2(-590, -10);
             Text textoAudio = botonAudio.GetComponentInChildren<Text>(true);
-            textoAudio.fontSize = 20;
+            textoAudio.fontSize = 19;
 
-            Text puntaje = CrearTexto("Puntaje", superior.transform, "PUNTAJE  100/100", 0, 0, 280, 48, 26, EstiloHud.Acento);
+            Text puntaje = CrearTexto("Puntaje", superior.transform, "PUNTAJE  100/100", 0, 0, 270, 38, 24, EstiloHud.Acento);
             puntaje.rectTransform.anchorMin = puntaje.rectTransform.anchorMax = Vector2.one;
             puntaje.rectTransform.pivot = Vector2.one;
-            puntaje.rectTransform.anchoredPosition = new Vector2(-312, -16);
-            Text cronometro = CrearTexto("Cronometro", superior.transform, "TIEMPO  00:00", 0, 0, 256, 48, 26);
+            puntaje.rectTransform.anchoredPosition = new Vector2(-302, -10);
+            Text cronometro = CrearTexto("Cronometro", superior.transform, "TIEMPO  00:00", 0, 0, 246, 38, 24);
             cronometro.rectTransform.anchorMin = cronometro.rectTransform.anchorMax = Vector2.one;
             cronometro.rectTransform.pivot = Vector2.one;
-            cronometro.rectTransform.anchoredPosition = new Vector2(-28, -16);
+            cronometro.rectTransform.anchoredPosition = new Vector2(-28, -10);
 
             Text[] checklist = new Text[5];
             string[] etiquetas = { "1. Corte", "2. Bloqueo", "3. Ausencia", "4. Tierra", "5. Delimitación" };
             Text? fases = null;
             for (int i = 0; i < checklist.Length; i++)
             {
-                RectTransform paso = CrearRect("Regla_" + (i + 1), superior.transform, 24, 80, 0, 72);
+                RectTransform paso = CrearRect("Regla_" + (i + 1), superior.transform, 24, 52, 0, 58);
                 paso.anchorMin = new Vector2(i / 5f, 1);
                 paso.anchorMax = new Vector2((i + 1) / 5f, 1);
-                paso.sizeDelta = new Vector2(-48, 72);
-                checklist[i] = CrearTexto("Estado", paso, "[--] " + etiquetas[i], 0, 0, 0, 32, 24,
+                paso.sizeDelta = new Vector2(-48, 58);
+                checklist[i] = CrearTexto("Estado", paso, "[--] " + etiquetas[i], 0, 0, 0, 28, 22,
                     EstiloHud.Secundario, TextAnchor.MiddleCenter);
-                EstirarHorizontal(checklist[i].rectTransform, 0, 32);
+                EstirarHorizontal(checklist[i].rectTransform, 0, 28);
                 if (i == 2)
                 {
-                    fases = CrearTexto("Fases", paso, "L1 --  /  L2 --  /  L3 --", 0, 36, 0, 28, 22,
+                    fases = CrearTexto("Fases", paso, "L1 --  /  L2 --  /  L3 --", 0, 30, 0, 24, 20,
                         EstiloHud.Secundario, TextAnchor.MiddleCenter);
-                    EstirarHorizontal(fases.rectTransform, 36, 28);
+                    EstirarHorizontal(fases.rectTransform, 30, 24);
                 }
             }
 
-            Image inferior = CrearImagen("Franja_Inferior", pantalla, 0, 0, 0, 160, EstiloHud.Panel);
+            // Brújula compacta de Objetivo Actual centrada debajo de la barra superior.
+            Image panelObjetivo = CrearImagen("Franja_Objetivo", pantalla, 0, 0, 1220, 44, EstiloHud.Panel);
+            panelObjetivo.raycastTarget = false;
+            panelObjetivo.rectTransform.anchorMin = panelObjetivo.rectTransform.anchorMax = new Vector2(0.5f, 1f);
+            panelObjetivo.rectTransform.pivot = new Vector2(0.5f, 1f);
+            panelObjetivo.rectTransform.anchoredPosition = new Vector2(0, -122);
+            Image bordeObjetivo = CrearImagen("Borde_Objetivo", panelObjetivo.transform, 0, 0, 6, 44, EstiloHud.Acento);
+            bordeObjetivo.raycastTarget = false;
+            Text textoObjetivo = CrearTexto("Texto_Objetivo", panelObjetivo.transform, string.Empty, 0, 0, 0, 44, 21,
+                EstiloHud.Texto, TextAnchor.MiddleCenter);
+            textoObjetivo.fontStyle = FontStyle.Bold;
+            EstirarRect(textoObjetivo.rectTransform, 20, 4, 16, 4);
+
+            // Display Digital de Instrumento (Detector de Tensión).
+            Image panelDisplay = CrearImagen("Display_Detector", pantalla, 0, 0, 470, 92, new Color(0.04f, 0.14f, 0.09f, 0.96f));
+            panelDisplay.raycastTarget = false;
+            panelDisplay.rectTransform.anchorMin = panelDisplay.rectTransform.anchorMax = Vector2.one;
+            panelDisplay.rectTransform.pivot = Vector2.one;
+            panelDisplay.rectTransform.anchoredPosition = new Vector2(-24, -176);
+            Image bordeDisplay = CrearImagen("Borde_Display", panelDisplay.transform, 0, 0, 6, 92, EstiloHud.Exito);
+            bordeDisplay.raycastTarget = false;
+            Text tituloDisplay = CrearTexto("Titulo_Display", panelDisplay.transform, "DETECTOR · FASE L1 (MARRÓN)", 20, 12, 434, 28, 19, EstiloHud.Texto);
+            tituloDisplay.fontStyle = FontStyle.Bold;
+            Text lecturaDisplay = CrearTexto("Lectura_Display", panelDisplay.transform, "→ 0 V · AUSENCIA CONFIRMADA", 20, 46, 434, 34, 21, EstiloHud.Exito);
+            lecturaDisplay.fontStyle = FontStyle.Bold;
+            panelDisplay.gameObject.SetActive(false);
+
+            Image inferior = CrearImagen("Franja_Inferior", pantalla, 0, 0, 0, 124, EstiloHud.Panel);
             inferior.rectTransform.anchorMin = Vector2.zero;
             inferior.rectTransform.anchorMax = Vector2.right;
             inferior.rectTransform.pivot = Vector2.zero;
-            Image borde = CrearImagen("Borde_Feedback", inferior.transform, 24, 12, 4, 56, EstiloHud.Acento);
-            Text feedback = CrearTexto("Feedback", inferior.transform, string.Empty, 0, 0, 0, 68, 24, EstiloHud.Acento,
+            Image borde = CrearImagen("Borde_Feedback", inferior.transform, 24, 10, 4, 42, EstiloHud.Acento);
+            Text feedback = CrearTexto("Feedback", inferior.transform, string.Empty, 0, 0, 0, 48, 22, EstiloHud.Acento,
                 TextAnchor.MiddleLeft);
-            EstirarHorizontal(feedback.rectTransform, 4, 68, 44, 28);
-            RectTransform acciones = CrearRect("Acciones", inferior.transform, 0, 0, 1060, 56);
+            EstirarHorizontal(feedback.rectTransform, 6, 48, 42, 28);
+            RectTransform acciones = CrearRect("Acciones", inferior.transform, 0, 0, 1060, 48);
             acciones.anchorMin = acciones.anchorMax = new Vector2(0.5f, 0);
             acciones.pivot = new Vector2(0.5f, 0);
-            acciones.anchoredPosition = new Vector2(0, 20);
-            Button ayuda = CrearBoton("PedirAyuda", acciones, "Pedir Ayuda [H]", 0, 0, 260, 56, EstiloHud.Control);
-            Button reportar = CrearBoton("Reportar", acciones, "Reportar Condición Insegura", 280, 0, 500, 56, EstiloHud.Control);
-            Button reiniciar = CrearBoton("Reiniciar", acciones, "Reiniciar [R]", 800, 0, 260, 56, EstiloHud.Control);
+            acciones.anchoredPosition = new Vector2(0, 14);
+            Button ayuda = CrearBoton("PedirAyuda", acciones, "Pedir Ayuda [H]", 0, 0, 260, 48, EstiloHud.Control);
+            Button reportar = CrearBoton("Reportar", acciones, "Reportar Condición Insegura", 280, 0, 500, 48, EstiloHud.Control);
+            Button reiniciar = CrearBoton("Reiniciar", acciones, "Reiniciar [R]", 800, 0, 260, 48, EstiloHud.Control);
+            ayuda.GetComponentInChildren<Text>(true).fontSize = 22;
+            reportar.GetComponentInChildren<Text>(true).fontSize = 22;
+            reiniciar.GetComponentInChildren<Text>(true).fontSize = 22;
 
-            Image tarjeta = CrearImagen("Tarjeta_Ayuda", pantalla, 24, 192, 390, 580, EstiloHud.Panel);
-            Text tituloAyuda = CrearTexto("Titulo", tarjeta.transform, string.Empty, 22, 24, 346, 100, 24, EstiloHud.Acento);
+            Image tarjeta = CrearImagen("Tarjeta_Ayuda", pantalla, 20, 176, 340, 430, EstiloHud.Panel);
+            Text tituloAyuda = CrearTexto("Titulo", tarjeta.transform, string.Empty, 18, 16, 304, 72, 22, EstiloHud.Acento);
             tituloAyuda.fontStyle = FontStyle.Bold;
-            Text instruccion = CrearTexto("Instruccion", tarjeta.transform, string.Empty, 22, 136, 346, 198, 22);
-            Text fundamento = CrearTexto("Fundamento", tarjeta.transform, string.Empty, 22, 352, 346, 206, 22, EstiloHud.Secundario);
+            Text instruccion = CrearTexto("Instruccion", tarjeta.transform, string.Empty, 18, 98, 304, 152, 20);
+            Text fundamento = CrearTexto("Fundamento", tarjeta.transform, string.Empty, 18, 260, 304, 154, 19, EstiloHud.Secundario);
             tarjeta.gameObject.SetActive(false);
+
+            // Tooltip Dinámico en Hover (siempre por encima de los demás paneles y sin raycastTarget).
+            Image panelTooltip = CrearImagen("Tooltip_Interactuable", pantalla, 0, 0, 440, 102, EstiloHud.Panel);
+            panelTooltip.raycastTarget = false;
+            panelTooltip.rectTransform.anchorMin = panelTooltip.rectTransform.anchorMax = new Vector2(0.5f, 0.5f);
+            panelTooltip.rectTransform.pivot = new Vector2(0f, 1f);
+            Image bordeTooltip = CrearImagen("Borde_Tooltip", panelTooltip.transform, 0, 0, 6, 102, EstiloHud.Acento);
+            bordeTooltip.raycastTarget = false;
+            Text nombreTooltip = CrearTexto("Nombre_Tooltip", panelTooltip.transform, string.Empty, 18, 12, 408, 30, 22, EstiloHud.Texto);
+            nombreTooltip.fontStyle = FontStyle.Bold;
+            Text accionTooltip = CrearTexto("Accion_Tooltip", panelTooltip.transform, string.Empty, 18, 46, 408, 48, 19, EstiloHud.Secundario);
+            panelTooltip.gameObject.SetActive(false);
+
             pantalla.gameObject.SetActive(false);
 
             hud.FindProperty("_pantallaEnVivo").objectReferenceValue = pantalla.gameObject;
@@ -595,6 +690,21 @@ namespace TableroSimulador.Editor
             hud.FindProperty("_textoReportar").objectReferenceValue = reportar.GetComponentInChildren<Text>(true);
             hud.FindProperty("_botonAudio").objectReferenceValue = botonAudio;
             hud.FindProperty("_textoAudio").objectReferenceValue = textoAudio;
+            hud.FindProperty("_panelObjetivo").objectReferenceValue = panelObjetivo.gameObject;
+            hud.FindProperty("_fondoObjetivo").objectReferenceValue = panelObjetivo;
+            hud.FindProperty("_bordeObjetivo").objectReferenceValue = bordeObjetivo;
+            hud.FindProperty("_textoObjetivo").objectReferenceValue = textoObjetivo;
+            hud.FindProperty("_panelDisplayDetector").objectReferenceValue = panelDisplay.gameObject;
+            hud.FindProperty("_fondoDisplayDetector").objectReferenceValue = panelDisplay;
+            hud.FindProperty("_bordeDisplayDetector").objectReferenceValue = bordeDisplay;
+            hud.FindProperty("_tituloDisplayDetector").objectReferenceValue = tituloDisplay;
+            hud.FindProperty("_lecturaDisplayDetector").objectReferenceValue = lecturaDisplay;
+
+            tooltip.FindProperty("_panelTooltip").objectReferenceValue = panelTooltip.rectTransform;
+            tooltip.FindProperty("_fondoTooltip").objectReferenceValue = panelTooltip;
+            tooltip.FindProperty("_bordeAcento").objectReferenceValue = bordeTooltip;
+            tooltip.FindProperty("_textoNombre").objectReferenceValue = nombreTooltip;
+            tooltip.FindProperty("_textoAccion").objectReferenceValue = accionTooltip;
         }
 
         private static void ConstruirPantallaCierre(Transform canvas, SerializedObject hud)
@@ -820,16 +930,20 @@ namespace TableroSimulador.Editor
             sala.transform.SetParent(padre, false);
 
             // Piso hormigón industrial con collider para raycast/partículas
-            CrearPrimitivaVisual("Piso_Hormigon", PrimitiveType.Plane, sala.transform, new Vector3(0f, 0f, -0.5f), new Vector3(1.2f, 1f, 1.2f), assets.PisoHormigon, true);
-            // Alfombra dieléctrica corrugada frente al tablero
+            CrearPrimitivaVisual("Piso_Hormigon", PrimitiveType.Plane, sala.transform, new Vector3(0f, 0f, -1.0f), new Vector3(1.8f, 1f, 1.8f), assets.PisoHormigon, true);
+            // Alfombra dieléctrica CC0 con borde perimetral de seguridad amarillo
             CrearPrimitivaVisual("Alfombra_Dielectrica", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.008f, -0.78f), new Vector3(1.96f, 0.016f, 1.10f), assets.AlfombraDielectrica, false);
+            CrearPrimitivaVisual("Borde_Alfombra_Frente", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.012f, -1.32f), new Vector3(1.98f, 0.012f, 0.045f), assets.EscudoAmarillo, false);
+            CrearPrimitivaVisual("Borde_Alfombra_Fondo", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.012f, -0.24f), new Vector3(1.98f, 0.012f, 0.045f), assets.EscudoAmarillo, false);
+            CrearPrimitivaVisual("Borde_Alfombra_Izq", PrimitiveType.Cube, sala.transform, new Vector3(-0.97f, 0.012f, -0.78f), new Vector3(0.045f, 0.012f, 1.12f), assets.EscudoAmarillo, false);
+            CrearPrimitivaVisual("Borde_Alfombra_Der", PrimitiveType.Cube, sala.transform, new Vector3(0.97f, 0.012f, -0.78f), new Vector3(0.045f, 0.012f, 1.12f), assets.EscudoAmarillo, false);
 
             // Pared trasera, zócalo de cinta de peligro, columnas laterales y techo
-            CrearPrimitivaVisual("Pared_Trasera", PrimitiveType.Cube, sala.transform, new Vector3(0f, 1.75f, 0.44f), new Vector3(6.4f, 3.5f, 0.12f), assets.ParedSala, false);
-            CrearPrimitivaVisual("Zocalo_Seguridad", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.09f, 0.37f), new Vector3(6.4f, 0.18f, 0.02f), assets.CintaPeligro, false);
-            CrearPrimitivaVisual("Columna_Izquierda", PrimitiveType.Cube, sala.transform, new Vector3(-2.95f, 1.75f, 0.34f), new Vector3(0.32f, 3.5f, 0.32f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Columna_Derecha", PrimitiveType.Cube, sala.transform, new Vector3(2.95f, 1.75f, 0.34f), new Vector3(0.32f, 3.5f, 0.32f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Techo_Sala", PrimitiveType.Cube, sala.transform, new Vector3(0f, 3.45f, -0.8f), new Vector3(6.6f, 0.12f, 4.4f), assets.ParedSala, false);
+            CrearPrimitivaVisual("Pared_Trasera", PrimitiveType.Cube, sala.transform, new Vector3(0f, 1.75f, 0.44f), new Vector3(8.4f, 3.6f, 0.12f), assets.ParedSala, false);
+            CrearPrimitivaVisual("Zocalo_Seguridad", PrimitiveType.Cube, sala.transform, new Vector3(0f, 0.09f, 0.37f), new Vector3(8.4f, 0.18f, 0.02f), assets.CintaPeligro, false);
+            CrearPrimitivaVisual("Columna_Izquierda", PrimitiveType.Cube, sala.transform, new Vector3(-3.45f, 1.75f, 0.34f), new Vector3(0.32f, 3.6f, 0.32f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Columna_Derecha", PrimitiveType.Cube, sala.transform, new Vector3(3.45f, 1.75f, 0.34f), new Vector3(0.32f, 3.6f, 0.32f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Techo_Sala", PrimitiveType.Cube, sala.transform, new Vector3(0f, 3.45f, -1.2f), new Vector3(8.6f, 0.12f, 5.8f), assets.ParedSala, false);
 
             // Bandeja portacables superior y cañerías galvanizadas ingresando al gabinete
             CrearPrimitivaVisual("Bandeja_Portacables", PrimitiveType.Cube, sala.transform, new Vector3(0f, 2.90f, 0.22f), new Vector3(3.6f, 0.06f, 0.28f), assets.MetalGalvanizado, false);
@@ -843,7 +957,7 @@ namespace TableroSimulador.Editor
             // Cartel mural técnico de la sala eléctrica (Normativa Argentina)
             GameObject mural = new GameObject("Cartel_Mural_Normativa");
             mural.transform.SetParent(sala.transform, false);
-            mural.transform.localPosition = new Vector3(1.78f, 1.66f, 0.365f);
+            mural.transform.localPosition = new Vector3(1.68f, 1.56f, 0.365f);
             CrearPrimitivaVisual("Marco_Mural", PrimitiveType.Cube, mural.transform, Vector3.zero, new Vector3(1.16f, 0.88f, 0.025f), assets.AceroMarco, false);
             CrearPrimitivaVisual("Fondo_Mural", PrimitiveType.Cube, mural.transform, new Vector3(0f, 0f, -0.01f), new Vector3(1.08f, 0.80f, 0.012f), assets.EscudoAmarillo, false);
             CrearPlacaTextoWorldSpace(
@@ -880,11 +994,33 @@ namespace TableroSimulador.Editor
             Light spot = luzSpotObj.AddComponent<Light>();
             spot.type = LightType.Spot;
             spot.color = new Color(0.96f, 0.98f, 1f, 1f);
-            spot.intensity = 4.6f;
-            spot.range = 8.5f;
-            spot.spotAngle = 82f;
-            spot.innerSpotAngle = 45f;
+            spot.intensity = 5.2f;
+            spot.range = 9.5f;
+            spot.spotAngle = 102f;
+            spot.innerSpotAngle = 60f;
             spot.shadows = LightShadows.Soft;
+
+            // Luz de relleno interior sin sombras ni hotspot especular sobre barras/acrílico.
+            GameObject luzRellenoObj = new GameObject("Luz_Interior_Gabinete");
+            luzRellenoObj.transform.SetParent(sala.transform, false);
+            luzRellenoObj.transform.localPosition = new Vector3(0f, 1.96f, -0.85f);
+            Light luzRelleno = luzRellenoObj.AddComponent<Light>();
+            luzRelleno.type = LightType.Point;
+            luzRelleno.color = new Color(0.95f, 0.97f, 1f, 1f);
+            luzRelleno.intensity = 0.72f;
+            luzRelleno.range = 4.2f;
+            luzRelleno.shadows = LightShadows.None;
+
+            // Luz suave general para puerta abierta (IRAM 10005) y cartel mural derecho.
+            GameObject luzSalaObj = new GameObject("Luz_Puerta_Y_Mural");
+            luzSalaObj.transform.SetParent(sala.transform, false);
+            luzSalaObj.transform.localPosition = new Vector3(-0.4f, 1.85f, -1.65f);
+            Light luzSala = luzSalaObj.AddComponent<Light>();
+            luzSala.type = LightType.Point;
+            luzSala.color = new Color(0.96f, 0.98f, 1f, 1f);
+            luzSala.intensity = 0.95f;
+            luzSala.range = 6.5f;
+            luzSala.shadows = LightShadows.None;
         }
 
         private static Renderer[] ConstruirGabineteIndustrial(Transform padre, AssetsIndustrialesGenerados assets)
@@ -892,22 +1028,49 @@ namespace TableroSimulador.Editor
             GameObject gabinete = new GameObject("Gabinete_Electrico");
             gabinete.transform.SetParent(padre, false);
 
-            // Pedestal grafito, chasis RAL 7035 y marco biselado
-            CrearPrimitivaVisual("Pedestal_Zocalo", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.18f, 0.06f), new Vector3(1.56f, 0.36f, 0.44f), assets.AceroMarco, true);
-            CrearPrimitivaVisual("Fondo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.32f, 0.26f), new Vector3(1.62f, 1.94f, 0.08f), assets.AceroGabinete, true);
-            CrearPrimitivaVisual("Placa_Montaje_Interior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.32f, 0.21f), new Vector3(1.44f, 1.76f, 0.025f), assets.PlacaMontaje, false);
-            CrearPrimitivaVisual("Lateral_Izquierdo", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.79f, 1.32f, 0.04f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
-            CrearPrimitivaVisual("Lateral_Derecho", PrimitiveType.Cube, gabinete.transform, new Vector3(0.79f, 1.32f, 0.04f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
-            CrearPrimitivaVisual("Techo_Gabinete", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.28f, 0.04f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
-            CrearPrimitivaVisual("Base_Compartimiento", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.37f, 0.04f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
+            GameObject visualGabinete = CrearVisualRoot(gabinete.transform);
+            visualGabinete.transform.position = new Vector3(0f, 1.15f, 0.05f);
+            if (!IntentarInstanciarModeloCustom("Gabinete", visualGabinete.transform, new Vector3(1.64f, 2.28f, 0.52f)))
+            {
+                // Pedestal grafito, chasis RAL 7035 y marco biselado
+                CrearPrimitivaVisual("Pedestal_Zocalo", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 0.18f - 1.15f, 0.06f - 0.05f), new Vector3(1.56f, 0.36f, 0.44f), assets.AceroMarco, true);
+                CrearPrimitivaVisual("Fondo_Gabinete", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 1.32f - 1.15f, 0.26f - 0.05f), new Vector3(1.62f, 1.94f, 0.08f), assets.AceroGabinete, true);
+                CrearPrimitivaVisual("Lateral_Izquierdo", PrimitiveType.Cube, visualGabinete.transform, new Vector3(-0.79f, 1.32f - 1.15f, 0.04f - 0.05f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
+                CrearPrimitivaVisual("Lateral_Derecho", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0.79f, 1.32f - 1.15f, 0.04f - 0.05f), new Vector3(0.06f, 1.94f, 0.48f), assets.AceroGabinete, true);
+                CrearPrimitivaVisual("Techo_Gabinete", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 2.28f - 1.15f, 0.04f - 0.05f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
+                CrearPrimitivaVisual("Base_Compartimiento", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 0.37f - 1.15f, 0.04f - 0.05f), new Vector3(1.64f, 0.06f, 0.48f), assets.AceroGabinete, true);
 
-            // Marco frontal grafito y rieles DIN internos
-            CrearPrimitivaVisual("Marco_Sup", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.24f, -0.19f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Marco_Inf", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.40f, -0.19f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Marco_Izq", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.78f, 1.32f, -0.19f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Marco_Der", PrimitiveType.Cube, gabinete.transform, new Vector3(0.78f, 1.32f, -0.19f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
+                // Marco frontal grafito
+                CrearPrimitivaVisual("Marco_Sup", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 2.24f - 1.15f, -0.19f - 0.05f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
+                CrearPrimitivaVisual("Marco_Inf", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0f, 0.40f - 1.15f, -0.19f - 0.05f), new Vector3(1.64f, 0.04f, 0.03f), assets.AceroMarco, false);
+                CrearPrimitivaVisual("Marco_Izq", PrimitiveType.Cube, visualGabinete.transform, new Vector3(-0.78f, 1.32f - 1.15f, -0.19f - 0.05f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
+                CrearPrimitivaVisual("Marco_Der", PrimitiveType.Cube, visualGabinete.transform, new Vector3(0.78f, 1.32f - 1.15f, -0.19f - 0.05f), new Vector3(0.04f, 1.88f, 0.03f), assets.AceroMarco, false);
+            }
+
+            // Placa de montaje naranja, rieles DIN, cablecanales ranurados y cableado trifásico IRAM 2183
+            CrearPrimitivaVisual("Placa_Montaje_Interior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.32f, 0.21f), new Vector3(1.44f, 1.76f, 0.025f), assets.PlacaMontaje, false);
             CrearPrimitivaVisual("Riel_DIN_Superior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 1.84f, 0.19f), new Vector3(1.36f, 0.045f, 0.02f), assets.MetalGalvanizado, false);
             CrearPrimitivaVisual("Riel_DIN_Inferior", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.72f, 0.19f), new Vector3(1.36f, 0.045f, 0.02f), assets.MetalGalvanizado, false);
+
+            CrearPrimitivaVisual("Cablecanal_Izq", PrimitiveType.Cube, gabinete.transform, new Vector3(-0.63f, 1.32f, 0.195f), new Vector3(0.055f, 1.50f, 0.032f), assets.CableCanalGris, false);
+            CrearPrimitivaVisual("Cablecanal_Der", PrimitiveType.Cube, gabinete.transform, new Vector3(0.63f, 1.32f, 0.195f), new Vector3(0.055f, 1.50f, 0.032f), assets.CableCanalGris, false);
+            CrearPrimitivaVisual("Cablecanal_Sup", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.04f, 0.200f), new Vector3(1.32f, 0.048f, 0.024f), assets.CableCanalGris, false);
+            CrearPrimitivaVisual("Cablecanal_Inf", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 0.54f, 0.195f), new Vector3(1.32f, 0.048f, 0.032f), assets.CableCanalGris, false);
+
+            Material[] matsCables = { assets.FaseL1Marron, assets.FaseL2Negro, assets.FaseL3Rojo };
+            float[] xsTerminales = { -0.04f, 0.22f, 0.48f };
+            float[] ysHoriz = { 2.04f, 2.005f, 1.97f };
+            for (int i = 0; i < 3; i++)
+            {
+                float xPolos = -0.52f + i * 0.06f;
+                float xFin = xsTerminales[i];
+                float yHoriz = ysHoriz[i];
+                CrearPrimitivaVisual("Cable_Entrada_L" + (i + 1), PrimitiveType.Cylinder, gabinete.transform, new Vector3(xPolos, 2.11f, 0.165f), new Vector3(0.018f, 0.12f, 0.018f), matsCables[i], false);
+                CrearPrimitivaVisual("Cable_Puente_L" + (i + 1), PrimitiveType.Cube, gabinete.transform, new Vector3((xPolos + xFin) * 0.5f, yHoriz, 0.175f), new Vector3(Mathf.Abs(xFin - xPolos), 0.016f, 0.016f), matsCables[i], false);
+                float alturaBajada = yHoriz - 1.90f;
+                CrearPrimitivaVisual("Cable_BajadaBorne_L" + (i + 1), PrimitiveType.Cube, gabinete.transform, new Vector3(xFin, 1.90f + alturaBajada * 0.5f, 0.175f), new Vector3(0.016f, alturaBajada, 0.016f), matsCables[i], false);
+                CrearPrimitivaVisual("Cable_BajadaBarra_L" + (i + 1), PrimitiveType.Cylinder, gabinete.transform, new Vector3(xFin, 1.69f, 0.165f), new Vector3(0.019f, 0.085f, 0.019f), matsCables[i], false);
+            }
 
             // Cenefa superior de cabecera + 3 pilotos luminosos L1 / L2 / L3 (IRAM 2183)
             CrearPrimitivaVisual("Cenefa_Cabecera", PrimitiveType.Cube, gabinete.transform, new Vector3(0f, 2.13f, -0.16f), new Vector3(1.50f, 0.18f, 0.04f), assets.AceroMarco, false);
@@ -935,29 +1098,47 @@ namespace TableroSimulador.Editor
                 CrearPlacaTextoWorldSpace("Etiqueta_Piloto_" + etiquetasFase[i], gabinete.transform, new Vector3(px, 2.075f, -0.184f), Vector3.zero, 0.12f, 0.045f, etiquetasFase[i], 28, new Color(0.86f, 0.90f, 0.95f, 1f), TextAnchor.MiddleCenter);
             }
 
-            // Puerta frontal abierta ~110 grados hacia la izquierda con cartel IRAM 10005
+            // Puerta frontal abierta hacia el frente-izquierda (+168°) sin atravesar pared trasera
             GameObject bisagraPuerta = new GameObject("Puerta_Gabinete_Pivote");
             bisagraPuerta.transform.SetParent(gabinete.transform, false);
             bisagraPuerta.transform.localPosition = new Vector3(-0.80f, 1.32f, -0.20f);
-            bisagraPuerta.transform.localEulerAngles = new Vector3(0f, -110f, 0f);
+            bisagraPuerta.transform.localEulerAngles = new Vector3(0f, 168f, 0f);
 
             CrearPrimitivaVisual("Hoja_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0f, -0.02f), new Vector3(1.56f, 1.86f, 0.035f), assets.AceroGabinete, false);
-            CrearPrimitivaVisual("Burlete_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0f, 0.005f), new Vector3(1.50f, 1.80f, 0.012f), assets.AceroMarco, false);
+            // Burlete perimetral delgado para dejar visible la chapa RAL 7035 interior de la puerta
+            CrearPrimitivaVisual("Burlete_Sup", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0.89f, 0.002f), new Vector3(1.50f, 0.025f, 0.010f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Burlete_Inf", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, -0.89f, 0.002f), new Vector3(1.50f, 0.025f, 0.010f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Burlete_Izq", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.04f, 0f, 0.002f), new Vector3(0.025f, 1.80f, 0.010f), assets.AceroMarco, false);
+            CrearPrimitivaVisual("Burlete_Der", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(1.52f, 0f, 0.002f), new Vector3(0.025f, 1.80f, 0.010f), assets.AceroMarco, false);
             CrearPrimitivaVisual("Manija_Puerta", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(1.44f, 0f, -0.05f), new Vector3(0.04f, 0.18f, 0.035f), assets.AceroMarco, false);
             CrearPrimitivaVisual("Bisagra_Sup", PrimitiveType.Cylinder, bisagraPuerta.transform, new Vector3(0f, 0.70f, -0.01f), new Vector3(0.028f, 0.06f, 0.028f), assets.MetalGalvanizado, false);
             CrearPrimitivaVisual("Bisagra_Inf", PrimitiveType.Cylinder, bisagraPuerta.transform, new Vector3(0f, -0.70f, -0.01f), new Vector3(0.028f, 0.06f, 0.028f), assets.MetalGalvanizado, false);
 
-            // Cartel IRAM 10005 en la cara exterior de la puerta abierta
-            CrearPrimitivaVisual("Placa_IRAM10005", PrimitiveType.Cube, bisagraPuerta.transform, new Vector3(0.78f, 0.25f, -0.042f), new Vector3(0.46f, 0.46f, 0.01f), assets.SenalIram10005, false);
+            // Cartel IRAM 10005 derecho (Quad con UVs rectas) en cara interior visible y cara exterior
+            GameObject placaInt = CrearPrimitivaVisual("Placa_IRAM10005_Interior", PrimitiveType.Quad, bisagraPuerta.transform, new Vector3(0.78f, 0.24f, 0.014f), new Vector3(0.46f, 0.46f, 1f), assets.SenalIram10005, false);
+            placaInt.transform.localEulerAngles = new Vector3(0f, 180f, 0f);
             CrearPlacaTextoWorldSpace(
-                "Texto_IRAM10005",
+                "Texto_IRAM10005_Interior",
                 bisagraPuerta.transform,
-                new Vector3(0.78f, 0.09f, -0.049f),
-                Vector3.zero,
-                0.43f,
-                0.11f,
+                new Vector3(0.78f, 0.080f, 0.017f),
+                new Vector3(0f, 180f, 0f),
+                0.41f,
+                0.105f,
                 PerfilNormativoArgentina.TituloRiesgo + "\n" + PerfilNormativoArgentina.SubtituloRiesgo,
-                22,
+                20,
+                Color.white,
+                TextAnchor.MiddleCenter);
+
+            CrearPrimitivaVisual("Placa_IRAM10005_Exterior", PrimitiveType.Quad, bisagraPuerta.transform, new Vector3(0.78f, 0.24f, -0.040f), new Vector3(0.46f, 0.46f, 1f), assets.SenalIram10005, false);
+            CrearPlacaTextoWorldSpace(
+                "Texto_IRAM10005_Exterior",
+                bisagraPuerta.transform,
+                new Vector3(0.78f, 0.080f, -0.043f),
+                Vector3.zero,
+                0.41f,
+                0.105f,
+                PerfilNormativoArgentina.TituloRiesgo + "\n" + PerfilNormativoArgentina.SubtituloRiesgo,
+                20,
                 Color.white,
                 TextAnchor.MiddleCenter);
 
@@ -980,23 +1161,32 @@ namespace TableroSimulador.Editor
 
             GameObject visualRoot = CrearVisualRoot(seccionador.transform);
 
-            CrearPrimitivaVisual("Base_Seccionador", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.24f, 0.30f, 0.07f), assets.AceroMarco, false);
-            CrearPrimitivaVisual("Escudo_Amarillo", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.02f, -0.04f), new Vector3(0.18f, 0.18f, 0.015f), assets.EscudoAmarillo, false);
-
-            // 3 cuchillas/contactos trifásicos visibles en cabecera del seccionador
-            float[] xsPolos = { -0.06f, 0f, 0.06f };
-            for (int i = 0; i < xsPolos.Length; i++)
-            {
-                CrearPrimitivaVisual("Cuchilla_Polo_" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xsPolos[i], 0.15f, -0.02f), new Vector3(0.022f, 0.06f, 0.03f), assets.CobreCepillado, false);
-            }
-
             GameObject pivote = new GameObject("Pivote_PalancaSeccionador");
             pivote.transform.SetParent(visualRoot.transform, false);
             pivote.transform.localPosition = new Vector3(0f, 0.02f, -0.05f);
             pivote.transform.localEulerAngles = new Vector3(-35f, 0f, 0f);
 
-            GameObject brazo = CrearPrimitivaVisual("Brazo_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.075f), new Vector3(0.045f, 0.045f, 0.15f), assets.PalancaRoja, false);
-            CrearPrimitivaVisual("Empuñadura_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.15f), new Vector3(0.17f, 0.048f, 0.038f), assets.PalancaRoja, false);
+            Renderer? rendererObjetivo = null;
+            if (!IntentarInstanciarModeloCustom("Seccionador", visualRoot.transform, new Vector3(0.26f, 0.34f, 0.20f)))
+            {
+                CrearPrimitivaVisual("Base_Seccionador", PrimitiveType.Cube, visualRoot.transform, Vector3.zero, new Vector3(0.24f, 0.30f, 0.07f), assets.AceroMarco, false);
+                CrearPrimitivaVisual("Escudo_Amarillo", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.02f, -0.04f), new Vector3(0.18f, 0.18f, 0.015f), assets.EscudoAmarillo, false);
+
+                // 3 cuchillas/contactos trifásicos visibles en cabecera del seccionador
+                float[] xsPolos = { -0.06f, 0f, 0.06f };
+                for (int i = 0; i < xsPolos.Length; i++)
+                {
+                    CrearPrimitivaVisual("Cuchilla_Polo_" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xsPolos[i], 0.15f, -0.02f), new Vector3(0.022f, 0.06f, 0.03f), assets.CobreCepillado, false);
+                }
+
+                GameObject brazo = CrearPrimitivaVisual("Brazo_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.075f), new Vector3(0.045f, 0.045f, 0.15f), assets.PalancaRoja, false);
+                CrearPrimitivaVisual("Empuñadura_Palanca", PrimitiveType.Cube, pivote.transform, new Vector3(0f, 0f, -0.15f), new Vector3(0.17f, 0.048f, 0.038f), assets.PalancaRoja, false);
+                rendererObjetivo = brazo.GetComponent<Renderer>();
+            }
+            else
+            {
+                rendererObjetivo = visualRoot.GetComponentInChildren<Renderer>(true);
+            }
 
             CrearPlacaTextoWorldSpace(
                 "Etiqueta_Seccionador",
@@ -1016,7 +1206,7 @@ namespace TableroSimulador.Editor
                 TipoElementoTablero.SeccionadorPrincipal,
                 controlador,
                 interactionManager,
-                brazo.GetComponent<Renderer>());
+                rendererObjetivo);
 
             return pivote.transform;
         }
@@ -1053,25 +1243,28 @@ namespace TableroSimulador.Editor
                 Color.white,
                 TextAnchor.MiddleCenter);
 
-            // Visual activable al completar Regla 2 (candado rojo + tarjeta NO OPERAR)
+            // Visual activable al completar Regla 2 (candado rojo + tarjeta NO OPERAR o modelo GLB custom)
             GameObject visualCandado = new GameObject("Visual_CandadoYTarjeta");
             visualCandado.transform.SetParent(zonaBloqueo.transform, false);
             visualCandado.transform.localPosition = new Vector3(0f, -0.02f, -0.065f);
 
-            CrearPrimitivaVisual("Arco_Candado", PrimitiveType.Cylinder, visualCandado.transform, new Vector3(0f, 0.048f, 0f), new Vector3(0.052f, 0.032f, 0.022f), assets.MetalGalvanizado, false);
-            CrearPrimitivaVisual("Cuerpo_Candado", PrimitiveType.Cube, visualCandado.transform, new Vector3(0f, -0.01f, 0f), new Vector3(0.082f, 0.088f, 0.042f), assets.CandadoRojoLoto, false);
-            CrearPrimitivaVisual("Tarjeta_PeligroNoOperar", PrimitiveType.Cube, visualCandado.transform, new Vector3(0.098f, -0.06f, 0f), new Vector3(0.105f, 0.165f, 0.01f), assets.TarjetaLoto, false);
-            CrearPlacaTextoWorldSpace(
-                "Texto_TarjetaLOTO",
-                visualCandado.transform,
-                new Vector3(0.098f, -0.075f, -0.007f),
-                Vector3.zero,
-                0.098f,
-                0.10f,
-                PerfilNormativoArgentina.EtiquetaLotoTitulo + "\n" + PerfilNormativoArgentina.EtiquetaLotoSubtitulo,
-                16,
-                new Color(0.1f, 0.1f, 0.1f, 1f),
-                TextAnchor.MiddleCenter);
+            if (!IntentarInstanciarModeloCustom("CandadoLOTO", visualCandado.transform, new Vector3(0.22f, 0.24f, 0.08f)))
+            {
+                CrearPrimitivaVisual("Arco_Candado", PrimitiveType.Cylinder, visualCandado.transform, new Vector3(0f, 0.048f, 0f), new Vector3(0.052f, 0.032f, 0.022f), assets.MetalGalvanizado, false);
+                CrearPrimitivaVisual("Cuerpo_Candado", PrimitiveType.Cube, visualCandado.transform, new Vector3(0f, -0.01f, 0f), new Vector3(0.082f, 0.088f, 0.042f), assets.CandadoRojoLoto, false);
+                CrearPrimitivaVisual("Tarjeta_PeligroNoOperar", PrimitiveType.Cube, visualCandado.transform, new Vector3(0.098f, -0.06f, 0f), new Vector3(0.105f, 0.165f, 0.01f), assets.TarjetaLoto, false);
+                CrearPlacaTextoWorldSpace(
+                    "Texto_TarjetaLOTO",
+                    visualCandado.transform,
+                    new Vector3(0.098f, -0.075f, -0.007f),
+                    Vector3.zero,
+                    0.098f,
+                    0.10f,
+                    PerfilNormativoArgentina.EtiquetaLotoTitulo + "\n" + PerfilNormativoArgentina.EtiquetaLotoSubtitulo,
+                    16,
+                    new Color(0.1f, 0.1f, 0.1f, 1f),
+                    TextAnchor.MiddleCenter);
+            }
             visualCandado.SetActive(false);
 
             ConfigurarInteractuable(
@@ -1173,17 +1366,18 @@ namespace TableroSimulador.Editor
                 CrearPrimitivaVisual("Anillo_IRAM_L" + (i + 1), PrimitiveType.Cube, visualRoot.transform, new Vector3(xs[i], 0.26f, -0.02f), new Vector3(0.082f, 0.045f, 0.015f), anillosFase[i], false);
             }
 
-            // Pantalla acrílica protectora superior y placa de advertencia 380V
-            CrearPrimitivaVisual("Pantalla_Acrilico_Superior", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.34f, -0.035f), new Vector3(0.68f, 0.07f, 0.012f), assets.AcrilicoProtector, false);
+            // Pantalla acrílica protectora superior y placa de advertencia 380V con fondo de alto contraste
+            CrearPrimitivaVisual("Pantalla_Acrilico_Superior", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.255f, -0.030f), new Vector3(0.68f, 0.055f, 0.008f), assets.AcrilicoProtector, false);
+            CrearPrimitivaVisual("Fondo_Etiqueta_Barras380V", PrimitiveType.Cube, visualRoot.transform, new Vector3(0f, 0.318f, -0.036f), new Vector3(0.66f, 0.052f, 0.010f), assets.AceroMarco, false);
             CrearPlacaTextoWorldSpace(
                 "Etiqueta_Barras380V",
                 visualRoot.transform,
-                new Vector3(0f, 0.34f, -0.044f),
+                new Vector3(0f, 0.318f, -0.044f),
                 Vector3.zero,
-                0.66f,
-                0.06f,
+                0.64f,
+                0.048f,
                 PerfilNormativoArgentina.EtiquetaBarras,
-                22,
+                21,
                 new Color(1f, 0.85f, 0.18f, 1f),
                 TextAnchor.MiddleCenter);
 
@@ -1229,19 +1423,22 @@ namespace TableroSimulador.Editor
                 new Color(0.56f, 0.96f, 0.45f, 1f),
                 TextAnchor.MiddleCenter);
 
-            // Visual activable al completar Regla 4 (3 pinzas + puente + cable verde-amarillo a PE)
+            // Visual activable al completar Regla 4 (3 pinzas + puente + cable verde-amarillo a PE o modelo GLB custom)
             GameObject visualPinzas = new GameObject("Visual_PinzasPuestaATierra");
             visualPinzas.transform.SetParent(zonaTierra.transform, false);
             visualPinzas.transform.localPosition = new Vector3(0f, 0.25f, -0.05f);
 
-            float[] xs = { -0.26f, 0f, 0.26f };
-            for (int i = 0; i < xs.Length; i++)
+            if (!IntentarInstanciarModeloCustom("PinzasTierra", visualPinzas.transform, new Vector3(0.62f, 0.36f, 0.14f)))
             {
-                CrearPrimitivaVisual("Pinza_Mordaza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.14f, 0f), new Vector3(0.11f, 0.085f, 0.075f), assets.MetalGalvanizado, false);
-                CrearPrimitivaVisual("Aislador_Pinza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.09f, -0.02f), new Vector3(0.06f, 0.05f, 0.05f), assets.TierraPE, false);
+                float[] xs = { -0.26f, 0f, 0.26f };
+                for (int i = 0; i < xs.Length; i++)
+                {
+                    CrearPrimitivaVisual("Pinza_Mordaza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.14f, 0f), new Vector3(0.11f, 0.085f, 0.075f), assets.MetalGalvanizado, false);
+                    CrearPrimitivaVisual("Aislador_Pinza_L" + (i + 1), PrimitiveType.Cube, visualPinzas.transform, new Vector3(xs[i], 0.09f, -0.02f), new Vector3(0.06f, 0.05f, 0.05f), assets.TierraPE, false);
+                }
+                CrearPrimitivaVisual("Cable_Cortocircuito", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0f, 0.04f, -0.025f), new Vector3(0.56f, 0.032f, 0.032f), assets.TierraPE, false);
+                CrearPrimitivaVisual("Cable_Bajada_PE", PrimitiveType.Cylinder, visualPinzas.transform, new Vector3(0f, -0.10f, -0.02f), new Vector3(0.034f, 0.145f, 0.034f), assets.TierraPE, false);
             }
-            CrearPrimitivaVisual("Cable_Cortocircuito", PrimitiveType.Cube, visualPinzas.transform, new Vector3(0f, 0.04f, -0.025f), new Vector3(0.56f, 0.032f, 0.032f), assets.TierraPE, false);
-            CrearPrimitivaVisual("Cable_Bajada_PE", PrimitiveType.Cylinder, visualPinzas.transform, new Vector3(0f, -0.10f, -0.02f), new Vector3(0.034f, 0.145f, 0.034f), assets.TierraPE, false);
             visualPinzas.SetActive(false);
 
             ConfigurarInteractuable(
@@ -1300,9 +1497,15 @@ namespace TableroSimulador.Editor
             for (int i = 0; i < posicionesPostes.Length; i++)
             {
                 Vector3 pos = posicionesPostes[i];
-                CrearPrimitivaVisual("Base_Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, new Vector3(pos.x, 0.025f, pos.z), new Vector3(0.22f, 0.025f, 0.22f), assets.AceroMarco, false);
-                CrearPrimitivaVisual("Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, pos, new Vector3(0.065f, 0.48f, 0.065f), assets.EscudoAmarillo, false);
-                CrearPrimitivaVisual("Tope_Poste_" + (i + 1), PrimitiveType.Cylinder, visualVallado.transform, new Vector3(pos.x, 0.94f, pos.z), new Vector3(0.075f, 0.04f, 0.075f), assets.AceroMarco, false);
+                GameObject postePivot = new GameObject("Poste_Contenedor_" + (i + 1));
+                postePivot.transform.SetParent(visualVallado.transform, false);
+                postePivot.transform.localPosition = pos;
+                if (!IntentarInstanciarModeloCustom("PosteVallado", postePivot.transform, new Vector3(0.24f, 0.96f, 0.24f)))
+                {
+                    CrearPrimitivaVisual("Base_Poste_" + (i + 1), PrimitiveType.Cylinder, postePivot.transform, new Vector3(0f, 0.025f - pos.y, 0f), new Vector3(0.22f, 0.025f, 0.22f), assets.AceroMarco, false);
+                    CrearPrimitivaVisual("Poste_" + (i + 1), PrimitiveType.Cylinder, postePivot.transform, Vector3.zero, new Vector3(0.065f, 0.48f, 0.065f), assets.EscudoAmarillo, false);
+                    CrearPrimitivaVisual("Tope_Poste_" + (i + 1), PrimitiveType.Cylinder, postePivot.transform, new Vector3(0f, 0.94f - pos.y, 0f), new Vector3(0.075f, 0.04f, 0.075f), assets.AceroMarco, false);
+                }
             }
 
             // Cintas de peligro laterales y frontales bajas (sin obstruir la cámara ni el raycast)
@@ -1360,17 +1563,26 @@ namespace TableroSimulador.Editor
             reposoTransform.transform.localPosition = new Vector3(0.04f, 0f, 0f);
             reposoTransform.transform.localEulerAngles = Vector3.zero;
 
-            // Sonda multi-pieza (cuerpo amarillo, grip negro, aro LED emisivo y punta metálica aislada)
+            // Sonda multi-pieza (cuerpo amarillo, grip negro, aro LED emisivo y punta metálica aislada) o modelo GLB custom
             GameObject sonda = new GameObject("Sonda_DetectorTension");
             sonda.transform.SetParent(detectorRaiz.transform, false);
             sonda.transform.position = reposoTransform.transform.position;
             sonda.transform.rotation = reposoTransform.transform.rotation;
 
-            CrearPrimitivaVisual("Grip_Negro", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, -0.08f, 0f), new Vector3(0.042f, 0.09f, 0.042f), assets.DetectorGripNegro, false);
-            CrearPrimitivaVisual("Cuerpo_Amarillo", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.04f, 0f), new Vector3(0.046f, 0.055f, 0.046f), assets.DetectorCuerpoAmarillo, false);
-            GameObject aroLed = CrearPrimitivaVisual("Aro_LED_Detector", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.098f, 0f), new Vector3(0.048f, 0.015f, 0.048f), assets.DetectorLedAro, false);
-            CrearPrimitivaVisual("Vaina_Aislante", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.15f, 0f), new Vector3(0.020f, 0.045f, 0.020f), assets.DetectorGripNegro, false);
-            CrearPrimitivaVisual("Punta_Metalica", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.008f, 0.025f, 0.008f), assets.MetalGalvanizado, false);
+            Renderer? rendererAroLed = null;
+            if (!IntentarInstanciarModeloCustom("DetectorTension", sonda.transform, new Vector3(0.08f, 0.36f, 0.08f)))
+            {
+                CrearPrimitivaVisual("Grip_Negro", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, -0.08f, 0f), new Vector3(0.042f, 0.09f, 0.042f), assets.DetectorGripNegro, false);
+                CrearPrimitivaVisual("Cuerpo_Amarillo", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.04f, 0f), new Vector3(0.046f, 0.055f, 0.046f), assets.DetectorCuerpoAmarillo, false);
+                GameObject aroLed = CrearPrimitivaVisual("Aro_LED_Detector", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.098f, 0f), new Vector3(0.048f, 0.015f, 0.048f), assets.DetectorLedAro, false);
+                CrearPrimitivaVisual("Vaina_Aislante", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.15f, 0f), new Vector3(0.020f, 0.045f, 0.020f), assets.DetectorGripNegro, false);
+                CrearPrimitivaVisual("Punta_Metalica", PrimitiveType.Cylinder, sonda.transform, new Vector3(0f, 0.21f, 0f), new Vector3(0.008f, 0.025f, 0.008f), assets.MetalGalvanizado, false);
+                rendererAroLed = aroLed.GetComponent<Renderer>();
+            }
+            else
+            {
+                rendererAroLed = sonda.GetComponentInChildren<Renderer>(true);
+            }
 
             DetectorTensionVisual componente = detectorRaiz.AddComponent<DetectorTensionVisual>();
             SerializedObject serialized = new SerializedObject(componente);
@@ -1380,7 +1592,7 @@ namespace TableroSimulador.Editor
             serialized.FindProperty("_contactoL1").objectReferenceValue = contactoL1;
             serialized.FindProperty("_contactoL2").objectReferenceValue = contactoL2;
             serialized.FindProperty("_contactoL3").objectReferenceValue = contactoL3;
-            serialized.FindProperty("_rendererAroLed").objectReferenceValue = aroLed.GetComponent<Renderer>();
+            serialized.FindProperty("_rendererAroLed").objectReferenceValue = rendererAroLed;
             serialized.ApplyModifiedPropertiesWithoutUndo();
 
             return componente;
@@ -1555,12 +1767,59 @@ namespace TableroSimulador.Editor
                 componente = objeto.AddComponent<ElementoTableroInteractuable>();
             }
 
+            ObtenerMetadatosUx(tipoElemento, out string nombreLegible, out string accionSugerida);
+
             SerializedObject serialized = new SerializedObject(componente);
             serialized.FindProperty("_tipoElemento").enumValueIndex = (int)tipoElemento;
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
             serialized.FindProperty("_visualRoot").objectReferenceValue = visualRoot;
             serialized.FindProperty("_rendererObjetivo").objectReferenceValue = rendererObjetivo;
+            serialized.FindProperty("_nombreLegible").stringValue = nombreLegible;
+            serialized.FindProperty("_accionSugerida").stringValue = accionSugerida;
             serialized.ApplyModifiedPropertiesWithoutUndo();
+        }
+
+        private static void ObtenerMetadatosUx(TipoElementoTablero tipo, out string nombre, out string accion)
+        {
+            switch (tipo)
+            {
+                case TipoElementoTablero.SeccionadorPrincipal:
+                    nombre = "Seccionador Principal 380V";
+                    accion = "Clic izquierdo: Abrir corte visible (Regla 1)";
+                    break;
+                case TipoElementoTablero.BloqueoCandado:
+                    nombre = "Bloqueo LOTO (Candado y Tarjeta)";
+                    accion = "Clic izquierdo: Colocar candado y tarjeta (Regla 2)";
+                    break;
+                case TipoElementoTablero.PuntoMedicionL1:
+                    nombre = "Borne Fase L1 (Marrón)";
+                    accion = "Clic izquierdo: Medir tensión con detector (Regla 3)";
+                    break;
+                case TipoElementoTablero.PuntoMedicionL2:
+                    nombre = "Borne Fase L2 (Negro)";
+                    accion = "Clic izquierdo: Medir tensión con detector (Regla 3)";
+                    break;
+                case TipoElementoTablero.PuntoMedicionL3:
+                    nombre = "Borne Fase L3 (Rojo)";
+                    accion = "Clic izquierdo: Medir tensión con detector (Regla 3)";
+                    break;
+                case TipoElementoTablero.PinzasPuestaATierra:
+                    nombre = "Puesta a Tierra y Cortocircuito (PE)";
+                    accion = "Clic izquierdo: Instalar pinzas de tierra (Regla 4)";
+                    break;
+                case TipoElementoTablero.ValladoSeguridad:
+                    nombre = "Zona de Trabajo / Vallado";
+                    accion = "Clic izquierdo: Delimitar y señalizar zona (Regla 5)";
+                    break;
+                case TipoElementoTablero.BarrasColectoras:
+                    nombre = "Barras Colectoras de Cobre";
+                    accion = "¡PELIGRO! Tocar con tensión provoca arco eléctrico";
+                    break;
+                default:
+                    nombre = tipo.ToString();
+                    accion = "Clic izquierdo: Operar elemento";
+                    break;
+            }
         }
 
         private static void ConectarReferenciasControlador(
@@ -1632,7 +1891,9 @@ namespace TableroSimulador.Editor
         {
             SerializedObject serialized = new SerializedObject(camaraInspeccion);
             serialized.FindProperty("_controlador").objectReferenceValue = controlador;
-            serialized.FindProperty("_pivoteObjetivo").vector3Value = new Vector3(0f, 1.38f, 0.14f);
+            serialized.FindProperty("_pivoteObjetivo").vector3Value = new Vector3(0f, 1.24f, 0.14f);
+            serialized.FindProperty("_pitchInicial").floatValue = 6f;
+            serialized.FindProperty("_distanciaInicial").floatValue = 3.45f;
             serialized.ApplyModifiedPropertiesWithoutUndo();
         }
 
@@ -1733,6 +1994,108 @@ namespace TableroSimulador.Editor
             }
 
             return obj;
+        }
+
+        private static Transform ConstruirMarcadorGuia3D(
+            Transform padre,
+            AssetsIndustrialesGenerados assets,
+            out Renderer[] renderersMarcador)
+        {
+            GameObject marcador = new GameObject("Marcador_Guia3D");
+            marcador.transform.SetParent(padre, false);
+
+            CrearPrimitivaVisual("Vastago_Flecha", PrimitiveType.Cylinder, marcador.transform, new Vector3(0f, 0.055f, 0f), new Vector3(0.022f, 0.032f, 0.022f), assets.IndicadorGuia3D, false);
+            GameObject alaIzq = CrearPrimitivaVisual("Ala_Izq", PrimitiveType.Cube, marcador.transform, new Vector3(-0.022f, 0.015f, 0f), new Vector3(0.055f, 0.018f, 0.020f), assets.IndicadorGuia3D, false);
+            alaIzq.transform.localEulerAngles = new Vector3(0f, 0f, -40f);
+            GameObject alaDer = CrearPrimitivaVisual("Ala_Der", PrimitiveType.Cube, marcador.transform, new Vector3(0.022f, 0.015f, 0f), new Vector3(0.055f, 0.018f, 0.020f), assets.IndicadorGuia3D, false);
+            alaDer.transform.localEulerAngles = new Vector3(0f, 0f, 40f);
+            CrearPrimitivaVisual("Aro_Halo", PrimitiveType.Cylinder, marcador.transform, new Vector3(0f, 0.095f, 0f), new Vector3(0.11f, 0.008f, 0.11f), assets.IndicadorGuia3D, false);
+
+            renderersMarcador = marcador.GetComponentsInChildren<Renderer>(true);
+            marcador.SetActive(false);
+            return marcador.transform;
+        }
+
+        private static bool IntentarInstanciarModeloCustom(
+            string nombreArchivoSinExtension,
+            Transform visualRoot,
+            Vector3 tamanoObjetivo)
+        {
+            string[] extensiones = { ".glb", ".fbx" };
+            GameObject? prefab = null;
+            for (int i = 0; i < extensiones.Length; i++)
+            {
+                string ruta = "Assets/_Project/Models/CustomGLB/" + nombreArchivoSinExtension + extensiones[i];
+                if (File.Exists(Path.GetFullPath(ruta)))
+                {
+                    prefab = AssetDatabase.LoadAssetAtPath<GameObject>(ruta);
+                    if (prefab != null) break;
+                }
+            }
+
+            if (prefab == null)
+            {
+                return false;
+            }
+
+            GameObject? instancia = PrefabUtility.InstantiatePrefab(prefab, visualRoot) as GameObject;
+            if (instancia == null)
+            {
+                instancia = Object.Instantiate(prefab, visualRoot, false);
+            }
+
+            instancia.transform.localPosition = Vector3.zero;
+            instancia.transform.localRotation = Quaternion.identity;
+            instancia.transform.localScale = Vector3.one;
+
+            foreach (Collider col in instancia.GetComponentsInChildren<Collider>(true))
+            {
+                Object.DestroyImmediate(col);
+            }
+
+            Renderer[] renderers = instancia.GetComponentsInChildren<Renderer>(true);
+            if (renderers.Length > 0)
+            {
+                Bounds bounds = renderers[0].bounds;
+                for (int i = 1; i < renderers.Length; i++)
+                {
+                    bounds.Encapsulate(renderers[i].bounds);
+                }
+
+                Vector3 tamanoActual = bounds.size;
+                float factorEscala = float.MaxValue;
+                if (tamanoObjetivo.x > 0.001f && tamanoActual.x > 0.001f)
+                    factorEscala = Mathf.Min(factorEscala, tamanoObjetivo.x / tamanoActual.x);
+                if (tamanoObjetivo.y > 0.001f && tamanoActual.y > 0.001f)
+                    factorEscala = Mathf.Min(factorEscala, tamanoObjetivo.y / tamanoActual.y);
+                if (tamanoObjetivo.z > 0.001f && tamanoActual.z > 0.001f)
+                    factorEscala = Mathf.Min(factorEscala, tamanoObjetivo.z / tamanoActual.z);
+
+                if (factorEscala >= float.MaxValue || factorEscala <= 0.0001f)
+                {
+                    factorEscala = 1f;
+                }
+
+                instancia.transform.localScale = Vector3.one * factorEscala;
+                Vector3 centroEscalado = visualRoot.position + (bounds.center - visualRoot.position) * factorEscala;
+                instancia.transform.position += visualRoot.position - centroEscalado;
+
+                for (int i = 0; i < renderers.Length; i++)
+                {
+                    Material[] mats = renderers[i].sharedMaterials;
+                    for (int m = 0; m < mats.Length; m++)
+                    {
+                        Material? mat = mats[m];
+                        if (mat != null && mat.shader != null
+                            && mat.shader.name.StartsWith("Universal Render Pipeline/", StringComparison.Ordinal))
+                        {
+                            mat.enableInstancing = true;
+                        }
+                    }
+                }
+            }
+
+            return true;
         }
     }
 }

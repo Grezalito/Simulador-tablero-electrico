@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
@@ -36,6 +37,9 @@ namespace TableroSimulador.Presentation
         private LayerMask _capasInteractuables = ~0;
 
         private ElementoTableroInteractuable? _elementoActualBajoCursor;
+
+        public event Action<ElementoTableroInteractuable?, Vector2>? OnElementoHoverCambiado;
+        public ElementoTableroInteractuable? ElementoActualBajoCursor => _elementoActualBajoCursor;
 
         private void Awake()
         {
@@ -102,7 +106,7 @@ namespace TableroSimulador.Presentation
                 if (elementoDetectado != null && !elementoDetectado.isActiveAndEnabled) elementoDetectado = null;
             }
 
-            ActualizarResaltado(elementoDetectado);
+            ActualizarResaltado(elementoDetectado, posicionCursor);
 
             if (mouse.leftButton.wasPressedThisFrame && _elementoActualBajoCursor != null)
             {
@@ -110,7 +114,7 @@ namespace TableroSimulador.Presentation
             }
         }
 
-        private void ActualizarResaltado(ElementoTableroInteractuable? nuevoElemento)
+        private void ActualizarResaltado(ElementoTableroInteractuable? nuevoElemento, Vector2 posicionCursor)
         {
             if (_elementoActualBajoCursor == nuevoElemento)
             {
@@ -128,6 +132,8 @@ namespace TableroSimulador.Presentation
             {
                 _elementoActualBajoCursor.SetResaltado(true);
             }
+
+            OnElementoHoverCambiado?.Invoke(_elementoActualBajoCursor, posicionCursor);
         }
 
         private void LimpiarResaltadoActual()
@@ -136,6 +142,7 @@ namespace TableroSimulador.Presentation
             {
                 _elementoActualBajoCursor.SetResaltado(false);
                 _elementoActualBajoCursor = null;
+                OnElementoHoverCambiado?.Invoke(null, Vector2.zero);
             }
         }
     }

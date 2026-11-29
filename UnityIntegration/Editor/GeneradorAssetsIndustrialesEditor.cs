@@ -62,12 +62,15 @@ namespace TableroSimulador.Editor
         public Material DetectorLedAro { get; set; } = null!;
         public Material ChispasArco { get; set; } = null!;
         public Material HumoArco { get; set; } = null!;
+        public Material IndicadorGuia3D { get; set; } = null!;
+        public Material CableCanalGris { get; set; } = null!;
+        public Material? SkyboxIndustrial { get; set; }
         public VolumeProfile PostProcessProfile { get; set; } = null!;
     }
 
     /// <summary>
-    /// Genera y persiste de forma idempotente texturas PBR procedurales, materiales URP con GPU Instancing
-    /// y el perfil de Post-Processing ACES/Bloom para el entorno industrial.
+    /// Genera y persiste de forma idempotente texturas PBR procedurales, empaquetado URP desde assets CC0
+    /// (Poly Haven), skybox HDRI panorámico, materiales URP con GPU Instancing y el perfil Post-Processing ACES/Bloom.
     /// </summary>
     public static class GeneradorAssetsIndustrialesEditor
     {
@@ -75,6 +78,9 @@ namespace TableroSimulador.Editor
         private const string CarpetaTexturas = CarpetaGenerated + "/Textures";
         private const string CarpetaMateriales = CarpetaGenerated + "/Materials";
         private const string RutaVolumeProfile = CarpetaGenerated + "/TableroPostProcessProfile.asset";
+        private const string CarpetaExternalHdri = "Assets/_Project/ExternalCC0/HDRI";
+        private const string CarpetaExternalTexturas = "Assets/_Project/ExternalCC0/Textures";
+        private const string RutaHdriIndustrial = CarpetaExternalHdri + "/aerodynamics_workshop_2k.hdr";
 
         public static AssetsIndustrialesGenerados GenerarTodo()
         {
@@ -86,6 +92,8 @@ namespace TableroSimulador.Editor
                 "Tex_AceroPintado_Normal.png", 256, 256, true, true, false, CrearTexturaAceroNormal);
             Texture2D texCobreAlbedo = ObtenerOCrearTextura(
                 "Tex_CobreCepillado_Albedo.png", 256, 256, false, true, false, CrearTexturaCobreCepillado);
+            Texture2D texCobreNormal = ObtenerOCrearTextura(
+                "Tex_CobreCepillado_Normal.png", 256, 256, true, true, false, CrearTexturaCobreCepilladoNormal);
             Texture2D texHormigonAlbedo = ObtenerOCrearTextura(
                 "Tex_HormigonPiso_Albedo.png", 512, 512, false, true, false, CrearTexturaHormigonAlbedo);
             Texture2D texHormigonNormal = ObtenerOCrearTextura(
@@ -105,6 +113,50 @@ namespace TableroSimulador.Editor
             Texture2D texParticula = ObtenerOCrearTextura(
                 "Tex_ParticulaCircular.png", 64, 64, false, false, true, CrearTexturaParticulaCircular);
 
+            // Texturas PBR CC0 externas (Poly Haven) con fallback limpio a procedural si faltaran.
+            Texture2D? cc0PisoDiff = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/concrete_floor_02/concrete_floor_02_diff_1k.png", false, false);
+            Texture2D? cc0PisoNormal = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/concrete_floor_02/concrete_floor_02_nor_gl_1k.png", true, true);
+            string rutaPisoRough = CarpetaExternalTexturas + "/concrete_floor_02/concrete_floor_02_rough_1k.png";
+            Texture2D? cc0PisoMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_PisoHormigon_MetallicSmoothness.png", rutaPisoRough, null,
+                0.03f, 0f, 0.03f, 0.03f, 0.65f, 0.08f, 0.72f);
+
+            Texture2D? cc0ParedDiff = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/concrete_wall_008/concrete_wall_008_diff_1k.png", false, false);
+            Texture2D? cc0ParedNormal = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/concrete_wall_008/concrete_wall_008_nor_gl_1k.png", true, true);
+            string rutaParedRough = CarpetaExternalTexturas + "/concrete_wall_008/concrete_wall_008_rough_1k.png";
+            Texture2D? cc0ParedMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_ParedSala_MetallicSmoothness.png", rutaParedRough, null,
+                0.02f, 0f, 0.02f, 0.02f, 0.50f, 0.06f, 0.55f);
+
+            Texture2D? cc0MetalDiff = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/metal_plate_02/metal_plate_02_diff_1k.png", false, false);
+            Texture2D? cc0MetalNormal = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/metal_plate_02/metal_plate_02_nor_gl_1k.png", true, true);
+            string rutaMetalRough = CarpetaExternalTexturas + "/metal_plate_02/metal_plate_02_rough_1k.png";
+            string rutaMetalMetal = CarpetaExternalTexturas + "/metal_plate_02/metal_plate_02_metal_1k.png";
+            Texture2D? cc0GabineteMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_AceroGabinete_MetallicSmoothness.png", rutaMetalRough, rutaMetalMetal,
+                0.28f, 0.35f, 0.16f, 0.38f, 0.75f, 0.25f, 0.70f);
+            Texture2D? cc0MarcoMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_AceroMarco_MetallicSmoothness.png", rutaMetalRough, rutaMetalMetal,
+                0.42f, 0.50f, 0.28f, 0.55f, 0.78f, 0.28f, 0.74f);
+            Texture2D? cc0GalvMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_MetalGalvanizado_MetallicSmoothness.png", rutaMetalRough, rutaMetalMetal,
+                0.85f, 0.95f, 0.78f, 0.92f, 0.85f, 0.38f, 0.84f);
+
+            Texture2D? cc0AlfombraDiff = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/rubber_tiles/rubber_tiles_diff_1k.png", false, false);
+            Texture2D? cc0AlfombraNormal = CargarTexturaExternaOpcional(
+                CarpetaExternalTexturas + "/rubber_tiles/rubber_tiles_nor_gl_1k.png", true, true);
+            string rutaAlfombraRough = CarpetaExternalTexturas + "/rubber_tiles/rubber_tiles_rough_1k.png";
+            Texture2D? cc0AlfombraMetSmooth = GenerarMapaMetallicSmoothnessUrp(
+                "Tex_AlfombraDielectrica_MetallicSmoothness.png", rutaAlfombraRough, null,
+                0.02f, 0f, 0.02f, 0.02f, 0.55f, 0.08f, 0.62f);
+
             Shader shaderLit = Shader.Find("Universal Render Pipeline/Lit")
                 ?? throw new InvalidOperationException("No se encontró el shader 'Universal Render Pipeline/Lit'.");
             Shader shaderParticles = Shader.Find("Universal Render Pipeline/Particles/Unlit")
@@ -114,35 +166,59 @@ namespace TableroSimulador.Editor
 
             assets.AceroGabinete = CrearOActualizarMaterialLit(
                 shaderLit, "Mat_AceroGabinete_RAL7035", new Color(0.76f, 0.78f, 0.77f, 1f),
-                0.28f, 0.42f, texAceroAlbedo, texAceroNormal, 0.35f, new Vector2(2f, 2f), Color.black);
+                0.28f, cc0GabineteMetSmooth != null ? 0.68f : 0.42f,
+                texAceroAlbedo, cc0MetalNormal ?? texAceroNormal,
+                cc0MetalNormal != null ? 0.18f : 0.35f, new Vector2(2f, 2f), Color.black, cc0GabineteMetSmooth);
 
             assets.AceroMarco = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_AceroMarco_Grafito", new Color(0.22f, 0.25f, 0.28f, 1f),
-                0.42f, 0.48f, texAceroAlbedo, texAceroNormal, 0.25f, new Vector2(2f, 2f), Color.black);
+                shaderLit, "Mat_AceroMarco_Grafito",
+                cc0MetalDiff != null ? new Color(0.28f, 0.31f, 0.35f, 1f) : new Color(0.22f, 0.25f, 0.28f, 1f),
+                0.42f, cc0MarcoMetSmooth != null ? 0.76f : 0.48f,
+                cc0MetalDiff ?? texAceroAlbedo, cc0MetalNormal ?? texAceroNormal,
+                cc0MetalNormal != null ? 0.28f : 0.25f, new Vector2(2f, 2f), Color.black, cc0MarcoMetSmooth);
 
             assets.PlacaMontaje = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_PlacaMontaje_Naranja", new Color(0.84f, 0.41f, 0.12f, 1f),
-                0.22f, 0.46f, texAceroAlbedo, texAceroNormal, 0.20f, new Vector2(2f, 2f), Color.black);
+                shaderLit, "Mat_PlacaMontaje_Naranja", new Color(0.82f, 0.40f, 0.11f, 1f),
+                0.20f, 0.44f, texAceroAlbedo, cc0MetalNormal ?? texAceroNormal,
+                cc0MetalNormal != null ? 0.14f : 0.20f, new Vector2(2f, 2f), Color.black);
 
             assets.MetalGalvanizado = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_MetalGalvanizado", new Color(0.62f, 0.65f, 0.68f, 1f),
-                0.82f, 0.56f, null, null, 0f, Vector2.one, Color.black);
+                shaderLit, "Mat_MetalGalvanizado",
+                cc0MetalDiff != null ? new Color(0.82f, 0.85f, 0.88f, 1f) : new Color(0.62f, 0.65f, 0.68f, 1f),
+                0.85f, cc0GalvMetSmooth != null ? 0.82f : 0.56f,
+                cc0MetalDiff, cc0MetalNormal, cc0MetalNormal != null ? 0.20f : 0f,
+                new Vector2(2f, 2f), Color.black, cc0GalvMetSmooth);
 
             assets.CobreCepillado = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_CobreCepillado", new Color(0.95f, 0.88f, 0.82f, 1f),
-                0.92f, 0.68f, texCobreAlbedo, null, 0f, new Vector2(1f, 3f), Color.black);
+                shaderLit, "Mat_CobreCepillado", new Color(1.0f, 0.90f, 0.82f, 1f),
+                0.92f, 0.74f, texCobreAlbedo, texCobreNormal, 0.32f, new Vector2(1f, 3f), Color.black);
 
             assets.PisoHormigon = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_PisoHormigon", Color.white,
-                0.04f, 0.24f, texHormigonAlbedo, texHormigonNormal, 0.55f, new Vector2(6f, 6f), Color.black);
+                shaderLit, "Mat_PisoHormigon",
+                cc0PisoDiff != null ? new Color(0.88f, 0.90f, 0.92f, 1f) : Color.white,
+                0.03f, cc0PisoMetSmooth != null ? 0.68f : 0.24f,
+                cc0PisoDiff ?? texHormigonAlbedo, cc0PisoNormal ?? texHormigonNormal,
+                cc0PisoNormal != null ? 0.75f : 0.55f,
+                cc0PisoDiff != null ? new Vector2(4f, 4f) : new Vector2(6f, 6f),
+                Color.black, cc0PisoMetSmooth);
 
             assets.ParedSala = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_ParedSala", new Color(0.62f, 0.65f, 0.68f, 1f),
-                0.02f, 0.20f, texAceroAlbedo, texAceroNormal, 0.18f, new Vector2(6f, 3f), Color.black);
+                shaderLit, "Mat_ParedSala",
+                cc0ParedDiff != null ? new Color(0.76f, 0.79f, 0.82f, 1f) : new Color(0.62f, 0.65f, 0.68f, 1f),
+                0.02f, cc0ParedMetSmooth != null ? 0.58f : 0.20f,
+                cc0ParedDiff ?? texAceroAlbedo, cc0ParedNormal ?? texAceroNormal,
+                cc0ParedNormal != null ? 0.45f : 0.18f,
+                cc0ParedDiff != null ? new Vector2(3.2f, 1.8f) : new Vector2(6f, 3f),
+                Color.black, cc0ParedMetSmooth);
 
             assets.AlfombraDielectrica = CrearOActualizarMaterialLit(
-                shaderLit, "Mat_AlfombraDielectrica", Color.white,
-                0.02f, 0.28f, texAlfombraAlbedo, texAlfombraNormal, 0.70f, new Vector2(1f, 2f), Color.black);
+                shaderLit, "Mat_AlfombraDielectrica",
+                cc0AlfombraDiff != null ? new Color(0.32f, 0.34f, 0.38f, 1f) : Color.white,
+                0.02f, cc0AlfombraMetSmooth != null ? 0.62f : 0.28f,
+                cc0AlfombraDiff ?? texAlfombraAlbedo, cc0AlfombraNormal ?? texAlfombraNormal,
+                cc0AlfombraNormal != null ? 0.65f : 0.70f,
+                cc0AlfombraDiff != null ? new Vector2(2f, 1.2f) : new Vector2(1f, 2f),
+                Color.black, cc0AlfombraMetSmooth);
 
             assets.CintaPeligro = CrearOActualizarMaterialLit(
                 shaderLit, "Mat_CintaPeligro", Color.white,
@@ -223,6 +299,15 @@ namespace TableroSimulador.Editor
                 shaderParticles, "Mat_HumoArco_Particles", texParticula,
                 new Color(0.16f, 0.17f, 0.19f, 0.55f), Color.black, false);
 
+            assets.IndicadorGuia3D = CrearOActualizarMaterialLit(
+                shaderLit, "Mat_IndicadorGuia3D", new Color(0.18f, 0.88f, 1.0f, 1f),
+                0.15f, 0.78f, null, null, 0f, Vector2.one, new Color(0.35f, 1.7f, 2.2f, 1f));
+
+            assets.CableCanalGris = CrearOActualizarMaterialLit(
+                shaderLit, "Mat_CableCanalGris", new Color(0.38f, 0.42f, 0.46f, 1f),
+                0.05f, 0.38f, null, null, 0f, Vector2.one, Color.black);
+
+            assets.SkyboxIndustrial = CrearOActualizarSkyboxIndustrial();
             assets.PostProcessProfile = CrearOActualizarVolumeProfile();
 
             AssetDatabase.SaveAssets();
@@ -308,6 +393,240 @@ namespace TableroSimulador.Editor
             importador.SaveAndReimport();
         }
 
+        private static Texture2D? CargarTexturaExternaOpcional(string rutaAsset, bool esNormalMap, bool esLineal)
+        {
+            string rutaFisica = Path.GetFullPath(rutaAsset);
+            if (!File.Exists(rutaFisica))
+            {
+                return null;
+            }
+
+            AssetDatabase.ImportAsset(rutaAsset, ImportAssetOptions.ForceSynchronousImport);
+            TextureImporter? importador = AssetImporter.GetAtPath(rutaAsset) as TextureImporter;
+            if (importador != null)
+            {
+                TextureImporterType tipoEsperado = esNormalMap ? TextureImporterType.NormalMap : TextureImporterType.Default;
+                bool srgbEsperado = !esNormalMap && !esLineal;
+                bool cambio =
+                    importador.textureType != tipoEsperado
+                    || importador.wrapMode != TextureWrapMode.Repeat
+                    || importador.sRGBTexture != srgbEsperado
+                    || importador.alphaIsTransparency
+                    || importador.filterMode != FilterMode.Bilinear
+                    || importador.anisoLevel != 4
+                    || importador.maxTextureSize != 1024;
+                if (cambio)
+                {
+                    importador.textureType = tipoEsperado;
+                    importador.wrapMode = TextureWrapMode.Repeat;
+                    importador.sRGBTexture = srgbEsperado;
+                    importador.alphaIsTransparency = false;
+                    importador.filterMode = FilterMode.Bilinear;
+                    importador.mipmapEnabled = true;
+                    importador.anisoLevel = 4;
+                    importador.maxTextureSize = 1024;
+                    importador.SaveAndReimport();
+                }
+            }
+
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(rutaAsset);
+        }
+
+        private static Texture2D? GenerarMapaMetallicSmoothnessUrp(
+            string nombreSalida,
+            string? rutaRoughness,
+            string? rutaMetallic,
+            float metalicoConstante,
+            float escalaMetalico,
+            float minMetalico,
+            float maxMetalico,
+            float escalaSmoothness,
+            float minSmoothness,
+            float maxSmoothness)
+        {
+            if (string.IsNullOrEmpty(rutaRoughness)) return null;
+            string rutaFisicaRough = Path.GetFullPath(rutaRoughness);
+            if (!File.Exists(rutaFisicaRough)) return null;
+
+            string rutaAssetSalida = CarpetaTexturas + "/" + nombreSalida;
+            string rutaFisicaSalida = Path.GetFullPath(rutaAssetSalida);
+
+            if (!File.Exists(rutaFisicaSalida))
+            {
+                Texture2D texRough = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+                Texture2D? texMetal = null;
+                try
+                {
+                    byte[] bytesRough = File.ReadAllBytes(rutaFisicaRough);
+                    if (!ImageConversion.LoadImage(texRough, bytesRough, false))
+                    {
+                        return null;
+                    }
+
+                    int ancho = texRough.width;
+                    int alto = texRough.height;
+                    Color32[] pixRough = texRough.GetPixels32();
+                    Color32[]? pixMetal = null;
+                    bool mismoTamano = false;
+
+                    if (!string.IsNullOrEmpty(rutaMetallic))
+                    {
+                        string rutaFisicaMetal = Path.GetFullPath(rutaMetallic);
+                        if (File.Exists(rutaFisicaMetal))
+                        {
+                            texMetal = new Texture2D(2, 2, TextureFormat.RGBA32, false, true);
+                            if (ImageConversion.LoadImage(texMetal, File.ReadAllBytes(rutaFisicaMetal), false))
+                            {
+                                mismoTamano = texMetal.width == ancho && texMetal.height == alto;
+                                if (mismoTamano) pixMetal = texMetal.GetPixels32();
+                            }
+                            else
+                            {
+                                UnityEngine.Object.DestroyImmediate(texMetal);
+                                texMetal = null;
+                            }
+                        }
+                    }
+
+                    Color32[] empaquetados = new Color32[ancho * alto];
+                    for (int y = 0; y < alto; y++)
+                    {
+                        int fila = y * ancho;
+                        float v = alto > 1 ? y / (float)(alto - 1) : 0f;
+                        for (int x = 0; x < ancho; x++)
+                        {
+                            int idx = fila + x;
+                            float rough = pixRough[idx].g / 255f;
+                            float smoothness = Mathf.Clamp((1f - rough) * escalaSmoothness, minSmoothness, maxSmoothness);
+
+                            float metal = metalicoConstante;
+                            if (pixMetal != null)
+                            {
+                                metal = Mathf.Clamp((pixMetal[idx].r / 255f) * escalaMetalico, minMetalico, maxMetalico);
+                            }
+                            else if (texMetal != null && !mismoTamano)
+                            {
+                                float u = ancho > 1 ? x / (float)(ancho - 1) : 0f;
+                                metal = Mathf.Clamp(texMetal.GetPixelBilinear(u, v).r * escalaMetalico, minMetalico, maxMetalico);
+                            }
+
+                            byte mByte = (byte)Mathf.RoundToInt(Mathf.Clamp01(metal) * 255f);
+                            byte sByte = (byte)Mathf.RoundToInt(Mathf.Clamp01(smoothness) * 255f);
+                            empaquetados[idx] = new Color32(mByte, mByte, mByte, sByte);
+                        }
+                    }
+
+                    Texture2D texSalida = new Texture2D(ancho, alto, TextureFormat.RGBA32, false, true);
+                    try
+                    {
+                        texSalida.SetPixels32(empaquetados);
+                        texSalida.Apply(false, false);
+                        File.WriteAllBytes(rutaFisicaSalida, texSalida.EncodeToPNG());
+                    }
+                    finally
+                    {
+                        UnityEngine.Object.DestroyImmediate(texSalida);
+                    }
+                }
+                finally
+                {
+                    UnityEngine.Object.DestroyImmediate(texRough);
+                    if (texMetal != null) UnityEngine.Object.DestroyImmediate(texMetal);
+                }
+
+                AssetDatabase.ImportAsset(rutaAssetSalida, ImportAssetOptions.ForceSynchronousImport);
+            }
+
+            TextureImporter? impSalida = AssetImporter.GetAtPath(rutaAssetSalida) as TextureImporter;
+            if (impSalida != null)
+            {
+                bool cambio =
+                    impSalida.textureType != TextureImporterType.Default
+                    || impSalida.sRGBTexture
+                    || impSalida.alphaIsTransparency
+                    || impSalida.alphaSource != TextureImporterAlphaSource.FromInput
+                    || impSalida.wrapMode != TextureWrapMode.Repeat
+                    || impSalida.anisoLevel != 4
+                    || impSalida.maxTextureSize != 1024;
+                if (cambio)
+                {
+                    impSalida.textureType = TextureImporterType.Default;
+                    impSalida.sRGBTexture = false;
+                    impSalida.alphaIsTransparency = false;
+                    impSalida.alphaSource = TextureImporterAlphaSource.FromInput;
+                    impSalida.wrapMode = TextureWrapMode.Repeat;
+                    impSalida.filterMode = FilterMode.Bilinear;
+                    impSalida.mipmapEnabled = true;
+                    impSalida.anisoLevel = 4;
+                    impSalida.maxTextureSize = 1024;
+                    impSalida.SaveAndReimport();
+                }
+            }
+
+            return AssetDatabase.LoadAssetAtPath<Texture2D>(rutaAssetSalida);
+        }
+
+        private static Material? CrearOActualizarSkyboxIndustrial()
+        {
+            string rutaFisicaHdri = Path.GetFullPath(RutaHdriIndustrial);
+            if (!File.Exists(rutaFisicaHdri)) return null;
+
+            AssetDatabase.ImportAsset(RutaHdriIndustrial, ImportAssetOptions.ForceSynchronousImport);
+            TextureImporter? importador = AssetImporter.GetAtPath(RutaHdriIndustrial) as TextureImporter;
+            if (importador != null)
+            {
+                bool cambio =
+                    importador.textureType != TextureImporterType.Default
+                    || importador.textureShape != TextureImporterShape.Texture2D
+                    || importador.sRGBTexture
+                    || importador.npotScale != TextureImporterNPOTScale.None
+                    || importador.maxTextureSize != 2048
+                    || importador.wrapModeU != TextureWrapMode.Repeat
+                    || importador.wrapModeV != TextureWrapMode.Clamp;
+                if (cambio)
+                {
+                    importador.textureType = TextureImporterType.Default;
+                    importador.textureShape = TextureImporterShape.Texture2D;
+                    importador.sRGBTexture = false;
+                    importador.mipmapEnabled = true;
+                    importador.npotScale = TextureImporterNPOTScale.None;
+                    importador.maxTextureSize = 2048;
+                    importador.wrapModeU = TextureWrapMode.Repeat;
+                    importador.wrapModeV = TextureWrapMode.Clamp;
+                    importador.SaveAndReimport();
+                }
+            }
+
+            Texture2D? hdri = AssetDatabase.LoadAssetAtPath<Texture2D>(RutaHdriIndustrial);
+            Shader? shaderSkybox = Shader.Find("Skybox/Panoramic");
+            if (hdri == null || shaderSkybox == null) return null;
+
+            string rutaMat = CarpetaMateriales + "/Mat_Skybox_IndustrialHDRI.mat";
+            Material? material = AssetDatabase.LoadAssetAtPath<Material>(rutaMat);
+            bool nuevo = material == null;
+            if (material == null)
+            {
+                material = new Material(shaderSkybox);
+                material.name = "Mat_Skybox_IndustrialHDRI";
+            }
+            else
+            {
+                material.shader = shaderSkybox;
+            }
+
+            material.SetTexture("_MainTex", hdri);
+            material.SetColor("_Tint", new Color(0.5f, 0.5f, 0.5f, 1f));
+            material.SetFloat("_Exposure", 0.82f);
+            material.SetFloat("_Rotation", 35f);
+            material.SetFloat("_Mapping", 1f);
+            material.SetFloat("_ImageType", 0f);
+
+            if (nuevo) AssetDatabase.CreateAsset(material, rutaMat);
+            else EditorUtility.SetDirty(material);
+
+            return material;
+        }
+
         private static Material CrearOActualizarMaterialLit(
             Shader shader,
             string nombreArchivo,
@@ -318,7 +637,8 @@ namespace TableroSimulador.Editor
             Texture2D? normalMap,
             float bumpScale,
             Vector2 tiling,
-            Color emisionInicial)
+            Color emisionInicial,
+            Texture2D? metallicSmoothnessMap = null)
         {
             string rutaAsset = CarpetaMateriales + "/" + nombreArchivo + ".mat";
             Material? material = AssetDatabase.LoadAssetAtPath<Material>(rutaAsset);
@@ -341,8 +661,21 @@ namespace TableroSimulador.Editor
             material.DisableKeyword("_SURFACE_TYPE_TRANSPARENT");
 
             material.SetColor("_BaseColor", colorBase);
-            material.SetFloat("_Metallic", metallic);
-            material.SetFloat("_Smoothness", smoothness);
+            if (metallicSmoothnessMap != null)
+            {
+                material.SetTexture("_MetallicGlossMap", metallicSmoothnessMap);
+                material.SetTextureScale("_MetallicGlossMap", tiling);
+                material.EnableKeyword("_METALLICSPECGLOSSMAP");
+                material.SetFloat("_Metallic", 1f);
+                material.SetFloat("_Smoothness", smoothness);
+            }
+            else
+            {
+                material.SetTexture("_MetallicGlossMap", null);
+                material.DisableKeyword("_METALLICSPECGLOSSMAP");
+                material.SetFloat("_Metallic", metallic);
+                material.SetFloat("_Smoothness", smoothness);
+            }
             material.SetTexture("_BaseMap", albedo);
             material.SetTextureScale("_BaseMap", tiling);
 
@@ -561,6 +894,19 @@ namespace TableroSimulador.Editor
             tex.SetPixels(pixeles);
             tex.Apply();
             return tex;
+        }
+
+        private static Texture2D CrearTexturaCobreCepilladoNormal(int ancho, int alto)
+        {
+            float[,] alturas = new float[ancho, alto];
+            for (int y = 0; y < alto; y++)
+            {
+                for (int x = 0; x < ancho; x++)
+                {
+                    alturas[x, y] = Hash01(x, 0, 53) * 0.5f + Hash01(x, y / 4, 89) * 0.25f;
+                }
+            }
+            return NormalMapDesdeAlturas(alturas, ancho, alto, 1.3f);
         }
 
         private static Texture2D CrearTexturaHormigonAlbedo(int ancho, int alto)

@@ -42,6 +42,9 @@ namespace TableroSimulador.Presentation
         [SerializeField] private Color _colorEmisionResaltado = new Color(0.55f, 0.42f, 0.08f, 1f);
         [SerializeField] private Color _colorResaltadoFallback = new Color(1f, 0.9f, 0.45f, 1f);
         [SerializeField] private bool _resaltarEnHoverXR = true;
+        [Header("Metadatos UX (Tooltip)")]
+        [SerializeField] private string _nombreLegible = string.Empty;
+        [SerializeField] private string _accionSugerida = string.Empty;
 
         private readonly List<EstadoRenderer> _estadosRenderers = new List<EstadoRenderer>();
         private XRSimpleInteractable? _xrInteractable;
@@ -52,6 +55,9 @@ namespace TableroSimulador.Presentation
         private bool _estadoVisualInicializado;
 
         public TipoElementoTablero TipoElemento => _tipoElemento;
+        public string NombreLegible => _nombreLegible;
+        public string AccionSugerida => _accionSugerida;
+        public Transform? VisualRoot => _visualRoot != null ? _visualRoot : transform.Find("VisualRoot");
 
         private void Awake()
         {

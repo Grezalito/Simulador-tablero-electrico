@@ -42,6 +42,7 @@ namespace TableroSimulador.Presentation
         public ConfiguracionEscenario EscenarioActual => _escenario;
         public ReglaDeOro? ProximaReglaEsperada => _simulador?.ProximaReglaEsperada;
         public bool CondicionInseguraDetectada => _simulador?.CondicionInseguraDetectada ?? false;
+        public bool HayTensionEnBarras => _simulador?.HayTensionEnBarras ?? true;
         public bool SeccionadorAbierto => _simulador?.SeccionadorAbierto ?? false;
         public bool BloqueoColocado => _simulador?.BloqueoColocado ?? false;
         public bool AusenciaTensionVerificada => _simulador?.AusenciaTensionVerificada ?? false;

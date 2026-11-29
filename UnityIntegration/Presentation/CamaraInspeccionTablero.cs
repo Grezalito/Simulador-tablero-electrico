@@ -18,20 +18,20 @@ namespace TableroSimulador.Presentation
     {
         [Header("Referencias")]
         [SerializeField] private SimuladorTableroController? _controlador;
-        [SerializeField] private Vector3 _pivoteObjetivo = new Vector3(0f, 1.38f, 0.14f);
+        [SerializeField] private Vector3 _pivoteObjetivo = new Vector3(0f, 1.24f, 0.14f);
 
         [Header("Encuadre Frontal Ideal")]
         [SerializeField] private float _yawInicial = 0f;
-        [SerializeField] private float _pitchInicial = 5f;
-        [SerializeField] private float _distanciaInicial = 2.38f;
+        [SerializeField] private float _pitchInicial = 6f;
+        [SerializeField] private float _distanciaInicial = 3.45f;
 
         [Header("Límites de Inspección")]
         [SerializeField] private float _yawMin = -46f;
         [SerializeField] private float _yawMax = 46f;
         [SerializeField] private float _pitchMin = -10f;
         [SerializeField] private float _pitchMax = 30f;
-        [SerializeField] private float _distanciaMin = 1.05f;
-        [SerializeField] private float _distanciaMax = 3.05f;
+        [SerializeField] private float _distanciaMin = 1.15f;
+        [SerializeField] private float _distanciaMax = 4.25f;
 
         [Header("Suavizado")]
         [SerializeField] private float _sensibilidadOrbita = 0.22f;
