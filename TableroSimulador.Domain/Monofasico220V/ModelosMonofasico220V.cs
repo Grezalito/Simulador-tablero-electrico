@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Models;
 
 namespace TableroSimulador.Domain.Monofasico220V
@@ -49,6 +50,7 @@ namespace TableroSimulador.Domain.Monofasico220V
         public bool BorneFlotante { get; }
         public bool FusibleQuemadoEnEstaMedicion { get; }
         public bool FusibleQuemadoActivo { get; }
+        public RazonDiagnostico220V RazonDiagnostico { get; }
         public string TextoDisplay { get; }
         public string DescripcionTecnica { get; }
 
@@ -76,6 +78,18 @@ namespace TableroSimulador.Domain.Monofasico220V
             BorneFlotante = borneFlotante;
             FusibleQuemadoEnEstaMedicion = fusibleQuemadoEnEstaMedicion;
             FusibleQuemadoActivo = fusibleQuemadoActivo;
+            if (fusibleQuemadoActivo || fusibleQuemadoEnEstaMedicion)
+            {
+                RazonDiagnostico = RazonDiagnostico220V.FusibleQuemado;
+            }
+            else if (modo == ModoMultimetro.Off)
+            {
+                RazonDiagnostico = RazonDiagnostico220V.TesterApagado;
+            }
+            else
+            {
+                RazonDiagnostico = RazonDiagnostico220V.MedicionNormal;
+            }
             TextoDisplay = textoDisplay ?? string.Empty;
             DescripcionTecnica = descripcionTecnica ?? string.Empty;
         }
@@ -97,6 +111,13 @@ namespace TableroSimulador.Domain.Monofasico220V
         public EstadoMultimetro()
         {
             ModoActual = ModoMultimetro.Off;
+        }
+
+        public void SoltarPuntas()
+        {
+            PuntaNegraFijada = null;
+            PuntaRojaActual = null;
+            UltimaMedicion = null;
         }
 
         public void Reiniciar()
@@ -329,6 +350,65 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case BorneMonofasicoId.BarraPE: return "Barra PE · Tierra (Verde-Amarillo)";
                 default: return borne.ToString();
             }
+        }
+
+        public static string ObtenerResumenCotidianoEscenario(EscenarioMonofasico220V escenario)
+        {
+            switch (escenario)
+            {
+                case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
+                    return "El cliente pide verificar su tablero nuevo: comprobá con el tester que lleguen 220 V entre Fase, Neutro y Tierra, probá el botón azul T del disyuntor y dejá los 3 circuitos con luz.";
+                case EscenarioMonofasico220V.Practica2_FugaTierraC2:
+                    return "El cliente llama porque salta el disyuntor apenas sube las llaves. Encontrale qué circuito tiene la fuga y dejale el resto con luz.";
+                case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
+                    return "El cliente avisa que las luces C1 no prenden aunque todas las llaves están arriba. Encontrá la térmica fallada y cambiala cortando antes la general y verificando 0 V.";
+                default:
+                    return "Inspeccioná el tablero monofásico 220 V y emití tu dictamen técnico.";
+            }
+        }
+
+        public static string ObtenerDescripcionModo(ModoSimulacion modo)
+        {
+            if (modo == ModoSimulacion.Guiado)
+            {
+                return "MODO PRÁCTICA: Incluye botón 'Pista' con razonamiento de taller en vivo y consulta libre de ayuda.";
+            }
+
+            return "MODO EVALUACIÓN: Sin pistas de criterio; desempeño evaluado de forma autónoma para reporte JSON v1.0.";
+        }
+
+        public static string ObtenerFuncionPedagogicaModulo(ModuloTablero220V modulo)
+        {
+            switch (modulo)
+            {
+                case ModuloTablero220V.PiaGeneral:
+                    return "Corte general bipolar (25A): desconecta Fase y Neutro de todo el tablero.";
+                case ModuloTablero220V.Diferencial:
+                    return "Protege personas: dispara si detecta fuga a tierra > 30 mA.";
+                case ModuloTablero220V.PiaC1Iluminacion:
+                    return "Termomagnética C1 (10A): protege contra sobrecarga y cortocircuito en Luces.";
+                case ModuloTablero220V.PiaC2Tomas:
+                    return "Termomagnética C2 (16A): protege el circuito de Tomacorrientes Generales.";
+                case ModuloTablero220V.PiaC3Taller:
+                    return "Termomagnética C3 (20A): protege el circuito de Taller / Carga Especial.";
+                default:
+                    return "Módulo DIN de protección eléctrica 220 V ~ 50 Hz.";
+            }
+        }
+
+        public static string ObtenerFuncionPedagogicaBorne(BorneMonofasicoId borne)
+        {
+            if (borne == BorneMonofasicoId.BarraPE)
+            {
+                return "Tierra física de protección (0 V): referencia segura verde-amarilla.";
+            }
+
+            if (EvaluadorElectrico220V.EsBorneFase(borne))
+            {
+                return "Borne de Fase L (Marrón · IRAM 2183): conduce 220 V~ respecto a Neutro o Tierra cuando está energizado.";
+            }
+
+            return "Borne de Neutro N (Celeste · IRAM 2183): retorno a ~0 V respecto a Tierra.";
         }
     }
 }

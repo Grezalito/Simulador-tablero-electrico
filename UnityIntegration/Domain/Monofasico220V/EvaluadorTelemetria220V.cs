@@ -95,7 +95,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 aprobado = false;
                 estadoFinal = EstadoSimulacion.FallidaPorAccidente;
                 veredicto = "REPROBADO · ACCIDENTE ELÉCTRICO (Intervención con tensión activa)";
-                hallazgos.Add("CRÍTICO: Se intentó reemplazar un módulo DIN con 220 V activos en su entrada.");
+                hallazgos.Add("✕ CRÍTICO: Intentaste reemplazar un módulo DIN con 220 V activos en su entrada.");
             }
             else
             {
@@ -104,17 +104,17 @@ namespace TableroSimulador.Domain.Monofasico220V
                 if (ctx.VecesIntervencionSinVerificarCeroVolts > 0)
                 {
                     seguridad -= 45.0 * ctx.VecesIntervencionSinVerificarCeroVolts;
-                    hallazgos.Add("Infracción grave: Intervención en módulo sin verificar previamente 0 V con el multímetro tras el corte.");
+                    hallazgos.Add("✕ Infracción grave: Reemplazaste un módulo sin verificar 0 V con el multímetro tras cortar la PIA General.");
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada && ctx.VerificoCeroVoltsAntesDeReemplazar)
                 {
-                    hallazgos.Add("Seguridad verificada: Corte de PIA General y comprobación de 0 V con multímetro antes de intervenir.");
+                    hallazgos.Add("✓ Cortaste la PIA General y verificaste 0 V con el tester antes de cambiar C1.");
                 }
 
                 if (ctx.VecesFusibleQuemado > 0)
                 {
                     seguridad -= 35.0 * ctx.VecesFusibleQuemado;
-                    hallazgos.Add("Alerta instrumental/seguridad: Se quemó el fusible del multímetro (" + ctx.VecesFusibleQuemado + "x) al medir continuidad con tensión viva.");
+                    hallazgos.Add("✕ Quemaste " + ctx.VecesFusibleQuemado + " fusible(s) del multímetro midiendo continuidad (Ω) con 220 V vivos.");
                 }
 
                 // 2. Criterio Diagnóstico (0..100)
@@ -125,18 +125,18 @@ namespace TableroSimulador.Domain.Monofasico220V
                     string emitido = ctx.DictamenEmitido.HasValue
                         ? CatalogoTextosMonofasico220V.ObtenerTextoDictamen(ctx.DictamenEmitido.Value)
                         : "Sin dictamen";
-                    hallazgos.Add("Dictamen incorrecto: Emitiste \"" + emitido + "\" en lugar de \""
+                    hallazgos.Add("✕ Dictamen incorrecto: Emitiste \"" + emitido + "\" en lugar de \""
                         + CatalogoTextosMonofasico220V.ObtenerTextoDictamen(dictamenCorrecto) + "\".");
                 }
                 else
                 {
-                    hallazgos.Add("Diagnóstico correcto: \"" + CatalogoTextosMonofasico220V.ObtenerTextoDictamen(dictamenCorrecto) + "\".");
+                    hallazgos.Add("✓ Diagnóstico acertado: \"" + CatalogoTextosMonofasico220V.ObtenerTextoDictamen(dictamenCorrecto) + "\".");
                 }
 
                 if (ctx.VecesCambiapiezas > 0)
                 {
                     criterio -= 30.0 * ctx.VecesCambiapiezas;
-                    hallazgos.Add("Criterio penalizado ('cambiapiezas'): Se reemplazó " + ctx.VecesCambiapiezas + " módulo(s) que estaban sanos.");
+                    hallazgos.Add("✕ Penalización 'cambiapiezas': Reemplazaste " + ctx.VecesCambiapiezas + " módulo(s) que estaban sanos.");
                 }
 
                 if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones)
@@ -144,11 +144,11 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (!ctx.ProboBotonTestDiferencial)
                     {
                         criterio -= 25.0;
-                        hallazgos.Add("Pendiente: No se comprobó el disparo real del botón Test (T) del diferencial.");
+                        hallazgos.Add("✕ Pendiente: Faltó probar el disparo real del botón Test (T) del diferencial.");
                     }
                     else
                     {
-                        hallazgos.Add("Protección diferencial comprobada correctamente con el botón Test (T).");
+                        hallazgos.Add("✓ Comprobaste el disparo real del diferencial usando el botón Test (T).");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica2_FugaTierraC2)
@@ -156,17 +156,17 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (ctx.IntentosRearmeSinDescarte > 0)
                     {
                         criterio -= Math.Min(45.0, 15.0 * ctx.IntentosRearmeSinDescarte);
-                        hallazgos.Add("Método mejorable: Se intentó rearmar el diferencial " + ctx.IntentosRearmeSinDescarte + " vez/veces con todas las seccionales arriba.");
+                        hallazgos.Add("✕ Intentaste rearmar el diferencial " + ctx.IntentosRearmeSinDescarte + " vez/veces con todas las seccionales arriba.");
                     }
 
                     if (ctx.AplicoMetodoDescarte)
                     {
-                        hallazgos.Add("Método de descarte ordenado aplicado: se bajaron seccionales antes de rearmar el diferencial.");
+                        hallazgos.Add("✓ Aplicaste el método de descarte bajando las térmicas seccionales antes de rearmar el diferencial.");
                     }
                     else
                     {
                         criterio -= 15.0;
-                        hallazgos.Add("No se completó el protocolo de descarte bajando las llaves seccionales antes de rearmar.");
+                        hallazgos.Add("✕ No aplicaste el método de descarte ordenado antes de rearmar el diferencial.");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada)
@@ -174,28 +174,28 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (!ctx.DiagnosticoC1ConTester)
                     {
                         criterio -= 20.0;
-                        hallazgos.Add("No se registró seguimiento de tensión entrada/salida en C1 antes de intervenir.");
+                        hallazgos.Add("✕ No registraste el seguimiento de tensión entrada/salida en C1 antes de intervenir.");
                     }
                     else
                     {
-                        hallazgos.Add("Falla oculta en C1 confirmada con multímetro (220 V en entrada / 0 V en salida).");
+                        hallazgos.Add("✓ Confirmaste la falla oculta en C1 con el tester (220 V arriba / 0 V abajo).");
                     }
 
                     if (!ctx.FallaReparada)
                     {
                         criterio -= 35.0;
-                        hallazgos.Add("La térmica C1 dañada no fue reemplazada antes de cerrar la orden.");
+                        hallazgos.Add("✕ La térmica C1 dañada no fue reemplazada antes de cerrar la orden.");
                     }
                 }
 
                 if (!servicioCorrecto)
                 {
                     criterio -= 25.0;
-                    hallazgos.Add("Estado final del tablero incompleto: no todos los circuitos sanos quedaron con servicio o la falla no quedó aislada.");
+                    hallazgos.Add("✕ Entrega incompleta: no todos los circuitos sanos quedaron con 220 V o la falla no quedó aislada.");
                 }
                 else
                 {
-                    hallazgos.Add("Entrega operativa correcta: circuitos sanos con servicio activo 220 V.");
+                    hallazgos.Add("✓ Entrega operativa correcta: los circuitos sanos quedaron con servicio activo de 220 V.");
                 }
 
                 // 3. Dominio Instrumental (0..100)
@@ -210,21 +210,21 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (!ctx.MidioFaseNeutro220V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("Faltó medir tensión Fase-Neutro (L-N = 220 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Fase-Neutro (L-N = 220 V~).");
                     }
                     if (!ctx.MidioFaseTierra220V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("Faltó medir tensión Fase-Tierra (L-PE = 220 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Fase-Tierra (L-PE = 220 V~).");
                     }
                     if (!ctx.MidioNeutroTierra0V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("Faltó medir tensión Neutro-Tierra (N-PE = 0 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Neutro-Tierra (N-PE = 0 V~).");
                     }
                     if (ctx.MidioFaseNeutro220V && ctx.MidioFaseTierra220V && ctx.MidioNeutroTierra0V)
                     {
-                        hallazgos.Add("Mediciones normativas completas con multímetro: L-N (220 V~), L-PE (220 V~) y N-PE (0 V~).");
+                        hallazgos.Add("✓ Mediciones normativas completas: L-N (220 V~), L-PE (220 V~) y N-PE (0 V~).");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada)

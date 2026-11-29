@@ -135,4 +135,25 @@ namespace TableroSimulador.Domain.Monofasico220V
         CircuitoSanoSinServicioAlCierre = 6,
         CircuitoEnFallaConectadoAlCierre = 7
     }
+
+    /// <summary>
+    /// Razón diagnóstica explícita de la última interacción o medición en el tablero monofásico 220 V.
+    /// </summary>
+    public enum RazonDiagnostico220V
+    {
+        Ninguna = 0,
+        ManiobraLlaveNormal = 1,
+        DisparoPorFugaTierra = 2,
+        DisparoPorBotonTest = 3,
+        BotonTestSinTension = 4,
+        MedicionNormal = 5,
+        TesterApagado = 6,
+        FusibleQuemado = 7,
+        FusibleReemplazado = 8,
+        PuntasDesconectadas = 9,
+        IntervencionSegura = 10,
+        IntervencionSinVerificarCeroVolts = 11,
+        IntervencionCambiapiezas = 12,
+        AccidenteElectrocucion = 13
+    }
 }

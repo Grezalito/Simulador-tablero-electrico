@@ -9,8 +9,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
 {
     /// <summary>
     /// Interactor Desktop para el Módulo 1 (Tablero Monofásico 220 V) usando exclusivamente New Input System.
-    /// Soporta clic izquierdo (operar / Punta Roja / reemplazar), clic derecho (fijar Punta Negra en bornes)
-    /// y atajos rápidos [1] Mano, [2] Tester, [3] Reemplazar, [H] Pista, [M] Audio, [R] Reiniciar.
+    /// Soporta clic izquierdo (operar / Punta Roja / reemplazar), clic derecho (fijar Punta Negra en bornes o Escape en fondo vacío)
+    /// y atajos rápidos [1] Mano, [2] Tester, [3] Reemplazar, [X] Soltar Puntas, [Esc] Escape universal, [H] Ayuda, [M] Audio, [R] Reiniciar.
     /// </summary>
     [DefaultExecutionOrder(100)]
     public sealed class DesktopInteractor220V : MonoBehaviour
@@ -19,6 +19,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Camera? _camara;
         [SerializeField] private TableroMonofasicoController? _controlador;
         [SerializeField] private AudioFeedback220V? _audioFeedback;
+        [SerializeField] private Tablero220VHudController? _hud;
 
         [Header("Raycast")]
         [SerializeField] private float _distanciaMaximaRaycast = 8f;
@@ -33,6 +34,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             if (_camara == null) _camara = GetComponent<Camera>();
             if (_audioFeedback == null) _audioFeedback = FindAnyObjectByType<AudioFeedback220V>();
+            if (_hud == null) _hud = FindAnyObjectByType<Tablero220VHudController>();
         }
 
         private void OnDisable()
@@ -54,6 +56,33 @@ namespace TableroSimulador.Presentation.Monofasico220V
             GameObject? seleccionado = EventSystem.current != null ? EventSystem.current.currentSelectedGameObject : null;
             if (seleccionado != null && seleccionado.GetComponentInParent<InputField>() != null) return;
 
+            if (teclado.escapeKey.wasPressedThisFrame)
+            {
+                if (_hud != null)
+                {
+                    _hud.ProcesarEscapeUniversal();
+                }
+                else
+                {
+                    _controlador.EstablecerHerramienta(ModoHerramienta220V.ManoOperar);
+                }
+                return;
+            }
+
+            if (teclado.hKey.wasPressedThisFrame)
+            {
+                if (_hud != null)
+                {
+                    _hud.AlternarPanelAyuda();
+                }
+                return;
+            }
+
+            if (_hud != null && _hud.TieneModalBloqueanteAbierto)
+            {
+                return;
+            }
+
             if (teclado.digit1Key.wasPressedThisFrame || teclado.numpad1Key.wasPressedThisFrame)
             {
                 _controlador.EstablecerHerramienta(ModoHerramienta220V.ManoOperar);
@@ -66,13 +95,13 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 _controlador.EstablecerHerramienta(ModoHerramienta220V.ReemplazarModulo);
             }
+            else if (teclado.xKey.wasPressedThisFrame)
+            {
+                _controlador.SoltarPuntasTester();
+            }
             else if (teclado.mKey.wasPressedThisFrame && _audioFeedback != null)
             {
                 _audioFeedback.AlternarAudio();
-            }
-            else if (teclado.hKey.wasPressedThisFrame)
-            {
-                _controlador.SolicitarPista();
             }
             else if (teclado.rKey.wasPressedThisFrame)
             {
@@ -85,6 +114,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             Mouse? mouse = Mouse.current;
             if (mouse == null || _camara == null || _controlador == null || !_controlador.SesionActiva
+                || (_hud != null && _hud.TieneModalBloqueanteAbierto)
                 || (EventSystem.current != null && EventSystem.current.IsPointerOverGameObject()))
             {
                 LimpiarHover();
@@ -116,6 +146,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 {
                     _hoverActual.InteractuarClicDerecho();
                 }
+            }
+            else if (mouse.rightButton.wasPressedThisFrame && _hud != null)
+            {
+                // Clic derecho sobre el fondo vacío ejecuta el Escape Universal sin trabar al usuario
+                _hud.ProcesarEscapeUniversal();
             }
         }
 

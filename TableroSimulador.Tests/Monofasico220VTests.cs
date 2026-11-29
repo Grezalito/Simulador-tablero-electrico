@@ -420,5 +420,205 @@ namespace TableroSimulador.Tests
                 Assert.Equal(100.0, root.GetProperty("dimensiones").GetProperty("seguridadCritica").GetDouble());
             }
         }
+
+        [Fact]
+        public void ProveedorPistaCriterio_Escenario1Sano_AdaptaPistaSegunMedicionesYBotonTestSinTension()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones, modoOverride: ModoSimulacion.Guiado);
+
+            string p1 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("L", p1);
+            Assert.Contains("220", p1);
+
+            // Bajar PIA General y apretar botón T sin tensión: la pista debe explicar por qué no disparó
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Abajo);
+            Assert.False(motor.PresionarBotonTestDiferencial());
+            string pSinTension = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("PIA General", pSinTension);
+            Assert.Contains("220 V", pSinTension);
+
+            // Subir PIA General y completar tríada L-N, L-PE, N-PE
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            motor.Medir(BorneMonofasicoId.PiaGeneral_EntradaN, BorneMonofasicoId.PiaGeneral_EntradaL);
+            Assert.Contains("PE", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
+            Assert.Contains("0 V", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaN);
+            Assert.Contains("botón azul T", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            Assert.True(motor.PresionarBotonTestDiferencial());
+            Assert.Contains("Rearmá", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            Assert.Contains("Dictamen", ProveedorPistaCriterio220V.ObtenerPista(motor));
+        }
+
+        [Fact]
+        public void ProveedorPistaCriterio_Escenario2FugaC2_OrientaMetodoDescarteYDetectaCuandoQuedaListoParaDictamen()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica2_FugaTierraC2, modoOverride: ModoSimulacion.Guiado);
+
+            string pInicial = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("descarte", pInicial);
+            Assert.Contains("C1, C2 y C3", pInicial);
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Abajo);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Abajo);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Abajo);
+            Assert.Contains("rearmá el diferencial", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            Assert.Contains("C1", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+            string pFinal = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("C2", pFinal);
+            Assert.Contains("dictamen", pFinal);
+        }
+
+        [Fact]
+        public void ProveedorPistaCriterio_Escenario3TermicaC1_OrientaDiagnosticoCorteVerificacion0VReemplazoYRestitucion()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica3_TermicaC1Danada, modoOverride: ModoSimulacion.Guiado);
+
+            Assert.Contains("Entrada L", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_EntradaL);
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_SalidaL);
+            string pCorte = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("PIA General", pCorte);
+            Assert.Contains("0 V", pCorte);
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Abajo);
+            Assert.Contains("0 V", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_EntradaL);
+            Assert.Contains("Reemplazar", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.ReemplazarModulo(ModuloTablero220V.PiaC1Iluminacion);
+            Assert.Contains("3 testigos", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            Assert.Contains("Dictamen", ProveedorPistaCriterio220V.ObtenerPista(motor));
+        }
+
+        [Fact]
+        public void SolicitarPista_ModoPracticaRegistraConteo_ModoEvaluacionBloqueaYRegistraIntento()
+        {
+            MotorTableroMonofasico motorPractica = new MotorTableroMonofasico(new RelojSimulado());
+            motorPractica.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones, modoOverride: ModoSimulacion.Guiado);
+
+            string p1 = motorPractica.SolicitarPista(out bool concedida1);
+            string p2 = motorPractica.SolicitarPista(out bool concedida2);
+
+            Assert.True(concedida1);
+            Assert.True(concedida2);
+            Assert.False(string.IsNullOrWhiteSpace(p1));
+            Assert.False(string.IsNullOrWhiteSpace(p2));
+            Assert.Equal(2, motorPractica.TotalPistasSolicitadas);
+
+            ResultadoEvaluacion220V evalPractica = motorPractica.EmitirDictamen(DictamenTecnico220V.TableroSanoYProteccionesVerificadas);
+            Assert.Equal(2, evalPractica.ReporteTelemetria.TotalAyudasSolicitadas);
+            Assert.Equal(0, evalPractica.ReporteTelemetria.TotalIntentosAyudaBloqueados);
+
+            MotorTableroMonofasico motorEval = new MotorTableroMonofasico(new RelojSimulado());
+            motorEval.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones, modoOverride: ModoSimulacion.Evaluacion);
+
+            string bloqueada = motorEval.SolicitarPista(out bool concedidaEval);
+            Assert.False(concedidaEval);
+            Assert.Contains("Evaluación", bloqueada);
+            Assert.Equal(0, motorEval.TotalPistasSolicitadas);
+            Assert.Equal(1, motorEval.TotalIntentosPistaBloqueados);
+        }
+
+        [Fact]
+        public void DiagnosticoInteraccion_BotonTestSinTensionYDisparoPorFuga_DevuelvenRazonesClaras()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones);
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Abajo);
+            Assert.False(motor.PresionarBotonTestDiferencial());
+            Assert.Equal(RazonDiagnostico220V.BotonTestSinTension, motor.UltimaRazonDiagnostico);
+            Assert.Contains("220 V", motor.UltimoMensajeDiagnostico);
+
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica2_FugaTierraC2);
+            Assert.True(motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba));
+            Assert.Equal(RazonDiagnostico220V.DisparoPorFugaTierra, motor.UltimaRazonDiagnostico);
+            Assert.Contains("Fuga", motor.UltimoMensajeDiagnostico);
+        }
+
+        [Fact]
+        public void DiagnosticoInteraccion_TesterApagadoYFusibleQuemado_DevuelvenRazonesYReemplazarFusibleRestablece()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones);
+
+            // Por defecto inicia en Off
+            ResultadoMedicion off = motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
+            Assert.Equal(RazonDiagnostico220V.TesterApagado, off.RazonDiagnostico);
+            Assert.Equal(RazonDiagnostico220V.TesterApagado, motor.UltimaRazonDiagnostico);
+
+            // Medir continuidad con 220 V quema fusible
+            motor.SeleccionarModoMultimetro(ModoMultimetro.Continuidad);
+            ResultadoMedicion quemado = motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
+            Assert.Equal(RazonDiagnostico220V.FusibleQuemado, quemado.RazonDiagnostico);
+            Assert.Equal(RazonDiagnostico220V.FusibleQuemado, motor.UltimaRazonDiagnostico);
+            Assert.Contains("Reemplazar Fusible", ProveedorPistaCriterio220V.ObtenerPista(motor));
+
+            // ReemplazarFusible() restablece operación normal sin trabar la sesión
+            Assert.True(motor.ReemplazarFusible());
+            Assert.Equal(RazonDiagnostico220V.FusibleReemplazado, motor.UltimaRazonDiagnostico);
+            Assert.True(motor.SesionActiva);
+
+            motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            ResultadoMedicion ok = motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
+            Assert.Equal(RazonDiagnostico220V.MedicionNormal, ok.RazonDiagnostico);
+            Assert.Equal("220 V~", ok.TextoDisplay);
+        }
+
+        [Fact]
+        public void Multimetro_SoltarPuntas_LimpiaPuntasNegraYRojaYUltimaMedicion()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojSimulado());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones);
+            motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
+
+            Assert.NotNull(motor.Multimetro.PuntaNegraFijada);
+            Assert.NotNull(motor.Multimetro.PuntaRojaActual);
+            Assert.NotNull(motor.Multimetro.UltimaMedicion);
+
+            motor.SoltarPuntas();
+
+            Assert.Null(motor.Multimetro.PuntaNegraFijada);
+            Assert.Null(motor.Multimetro.PuntaRojaActual);
+            Assert.Null(motor.Multimetro.UltimaMedicion);
+            Assert.Equal(RazonDiagnostico220V.PuntasDesconectadas, motor.UltimaRazonDiagnostico);
+        }
+
+        [Fact]
+        public void CatalogoTextos220V_ProveeResumenesCotidianosYFuncionesPedagogicasParaTooltips()
+        {
+            Assert.Contains("220 V", CatalogoTextosMonofasico220V.ObtenerResumenCotidianoEscenario(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones));
+            Assert.Contains("fuga", CatalogoTextosMonofasico220V.ObtenerResumenCotidianoEscenario(EscenarioMonofasico220V.Practica2_FugaTierraC2));
+            Assert.Contains("0 V", CatalogoTextosMonofasico220V.ObtenerResumenCotidianoEscenario(EscenarioMonofasico220V.Practica3_TermicaC1Danada));
+
+            Assert.Contains("Pista", CatalogoTextosMonofasico220V.ObtenerDescripcionModo(ModoSimulacion.Guiado));
+            Assert.Contains("Sin pistas", CatalogoTextosMonofasico220V.ObtenerDescripcionModo(ModoSimulacion.Evaluacion));
+
+            Assert.Contains("30 mA", CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaModulo(ModuloTablero220V.Diferencial));
+            Assert.Contains("Marrón", CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(BorneMonofasicoId.PiaC1_EntradaL));
+            Assert.Contains("Celeste", CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(BorneMonofasicoId.PiaC1_EntradaN));
+            Assert.Contains("Tierra", CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(BorneMonofasicoId.BarraPE));
+        }
     }
 }

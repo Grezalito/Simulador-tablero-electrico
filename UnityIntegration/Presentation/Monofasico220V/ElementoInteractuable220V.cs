@@ -17,7 +17,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
     /// <summary>
     /// Componente interactuable unificado (Desktop + XRI 3.x) para palancas DIN, botón T, cuerpos de módulos y los 21 bornes.
-    /// Usa exclusivamente <see cref="MaterialPropertyBlock"/> para resaltado en runtime.
+    /// Usa exclusivamente <see cref="MaterialPropertyBlock"/> para resaltado y anillos IRAM en runtime.
     /// </summary>
     [RequireComponent(typeof(Collider))]
     [RequireComponent(typeof(XRSimpleInteractable))]
@@ -25,6 +25,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
     {
         private static readonly int EmissionColorId = Shader.PropertyToID("_EmissionColor");
         private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+
+        private static readonly Color ColorAnilloFase = new Color(0.84f, 0.44f, 0.16f, 1f);     // IRAM Marrón luminoso
+        private static readonly Color ColorAnilloNeutro = new Color(0.16f, 0.72f, 0.98f, 1f);   // IRAM Celeste luminoso
+        private static readonly Color ColorAnilloTierra = new Color(0.52f, 0.94f, 0.20f, 1f);   // IRAM Verde-Amarillo
 
         private sealed class EntradaRenderer
         {
@@ -52,12 +56,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Renderer? _rendererPadContacto;
         [SerializeField] private Vector3 _escalaColliderBase = Vector3.one;
         [SerializeField] private float _factorEscalaBorneTester = 1.45f;
+        [SerializeField] private float _factorHoverPad = 1.28f;
 
         private readonly List<EntradaRenderer> _entradas = new List<EntradaRenderer>();
         private XRSimpleInteractable? _xrInteractable;
         private MaterialPropertyBlock? _mpb;
         private BoxCollider? _boxCollider;
         private SphereCollider? _sphereCollider;
+        private Vector3 _escalaPadBase = Vector3.one;
         private float _radioEsferaBase;
         private bool _hoverDesktop;
         private bool _hoverXR;
@@ -74,6 +80,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _sphereCollider = GetComponent<SphereCollider>();
             if (_boxCollider != null) _escalaColliderBase = _boxCollider.size;
             if (_sphereCollider != null) _radioEsferaBase = _sphereCollider.radius;
+            if (_padContactoTester != null) _escalaPadBase = _padContactoTester.transform.localScale;
             InicializarRenderers();
         }
 
@@ -163,13 +170,33 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 case TipoElemento220V.PalancaModulo:
                 case TipoElemento220V.CuerpoModulo:
+                    if (_modulo == ModuloTablero220V.Diferencial)
+                    {
+                        return "Disyuntor Diferencial (ID 40A / 30mA)";
+                    }
                     return CatalogoTextosMonofasico220V.ObtenerNombreModulo(_modulo);
                 case TipoElemento220V.BotonTestDiferencial:
                     return "Botón Test [T] · Diferencial 40A / 30mA";
                 case TipoElemento220V.BorneMedicion:
-                    return "Borne " + CatalogoTextosMonofasico220V.ObtenerNombreBorne(_borne);
+                    return CatalogoTextosMonofasico220V.ObtenerNombreBorne(_borne);
                 default:
                     return name;
+            }
+        }
+
+        public string ObtenerFuncionTooltip()
+        {
+            switch (_tipoElemento)
+            {
+                case TipoElemento220V.PalancaModulo:
+                case TipoElemento220V.CuerpoModulo:
+                    return CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaModulo(_modulo);
+                case TipoElemento220V.BotonTestDiferencial:
+                    return "Simula una fuga interna para comprobar el disparo real (requiere 220 V arriba).";
+                case TipoElemento220V.BorneMedicion:
+                    return CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(_borne);
+                default:
+                    return "Elemento interactuable del tablero monofásico 220 V.";
             }
         }
 
@@ -179,19 +206,23 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 case TipoElemento220V.PalancaModulo:
                     if (herramienta == ModoHerramienta220V.ReemplazarModulo)
-                        return "Clic izq.: Reemplazar módulo DIN (requiere corte + 0 V)";
-                    return "Clic izq.: Subir / Bajar llave";
+                        return "Clic izq.: Reemplazar módulo DIN (¡verificá corte y 0 V antes!)";
+                    if (herramienta == ModoHerramienta220V.TesterMultimetro)
+                        return "Modo Tester activo · Usá [1] MANO o [Esc] para mover palancas";
+                    return "Clic izq.: Subir / Bajar palanca";
 
                 case TipoElemento220V.CuerpoModulo:
                     if (herramienta == ModoHerramienta220V.ReemplazarModulo)
-                        return "Clic izq.: Reemplazar módulo DIN (requiere corte + 0 V)";
-                    return "Clic izq.: Subir / Bajar llave · [3] Reemplazar módulo";
+                        return "Clic izq.: Reemplazar módulo DIN (¡verificá corte y 0 V antes!)";
+                    if (herramienta == ModoHerramienta220V.TesterMultimetro)
+                        return "Modo Tester activo · Tocá los bornes arriba/abajo para medir";
+                    return "Clic izq.: Subir / Bajar palanca · [3] Reemplazar módulo";
 
                 case TipoElemento220V.BotonTestDiferencial:
-                    return "Clic izq.: Probar disparo real del diferencial (requiere 220 V)";
+                    return "Clic izq.: Probar disparo del diferencial (requiere 220 V presentes)";
 
                 case TipoElemento220V.BorneMedicion:
-                    return "Clic izq.: Punta Roja | Clic der.: Fijar / Soltar Punta Negra";
+                    return "Clic der.: Fijar / Soltar Punta Negra  |  Clic izq.: Medir con Punta Roja";
 
                 default:
                     return "Clic izq.: Operar";
@@ -206,6 +237,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_padContactoTester != null)
             {
                 _padContactoTester.SetActive(modoTester);
+                if (!modoTester)
+                {
+                    _padContactoTester.transform.localScale = _escalaPadBase;
+                }
             }
 
             if (_sphereCollider != null && _radioEsferaBase > 0f)
@@ -218,6 +253,16 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
 
             AplicarResaltado();
+        }
+
+        private Color ObtenerColorAnilloIRAM()
+        {
+            if (_borne == BorneMonofasicoId.BarraPE)
+            {
+                return ColorAnilloTierra;
+            }
+
+            return EvaluadorElectrico220V.EsBorneFase(_borne) ? ColorAnilloFase : ColorAnilloNeutro;
         }
 
         private void InicializarRenderers()
@@ -259,7 +304,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             bool hover = _hoverDesktop || _hoverXR;
             Color emisionExtra = hover
                 ? (_tipoElemento == TipoElemento220V.BorneMedicion
-                    ? new Color(0.18f, 0.72f, 0.95f, 1f)
+                    ? ObtenerColorAnilloIRAM() * 0.85f
                     : new Color(0.55f, 0.42f, 0.10f, 1f))
                 : Color.black;
 
@@ -274,10 +319,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             if (_rendererPadContacto != null && _padContactoTester != null && _padContactoTester.activeSelf)
             {
+                Color colorIram = ObtenerColorAnilloIRAM();
+                _padContactoTester.transform.localScale = hover ? _escalaPadBase * _factorHoverPad : _escalaPadBase;
                 _rendererPadContacto.GetPropertyBlock(_mpb);
-                Color colorPad = hover ? new Color(0.25f, 0.92f, 1f, 1f) : new Color(0.95f, 0.78f, 0.22f, 1f);
-                _mpb.SetColor(BaseColorId, colorPad);
-                _mpb.SetColor(EmissionColorId, colorPad * (hover ? 1.4f : 0.45f));
+                _mpb.SetColor(BaseColorId, hover ? Color.Lerp(colorIram, Color.white, 0.35f) : colorIram);
+                _mpb.SetColor(EmissionColorId, colorIram * (hover ? 1.55f : 0.48f));
                 _rendererPadContacto.SetPropertyBlock(_mpb);
             }
         }

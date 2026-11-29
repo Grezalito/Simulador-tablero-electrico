@@ -16,8 +16,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
     /// <summary>
     /// Controlador central de Unity para el Módulo 1 (Tablero Monofásico 220 V ~ 50 Hz).
-    /// Orquesta el motor de dominio puro <see cref="MotorTableroMonofasico"/>, el modo de herramienta activa
-    /// y la exportación offline de telemetría JSON v1.0 mediante <see cref="ExportadorTelemetriaLocal"/>.
+    /// Orquesta el motor de dominio puro <see cref="MotorTableroMonofasico"/>, el modo de herramienta activa,
+    /// feedback vivo en español simple y exportación offline de telemetría JSON v1.0.
     /// </summary>
     public sealed class TableroMonofasicoController : MonoBehaviour
     {
@@ -57,6 +57,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
         public event Action<ResultadoEvaluacion220V, string>? OnSesionFinalizada;
         public event Action<string, Color>? OnMensajeFeedback;
+        public event Action<string, bool>? OnPistaSolicitada;
 
         private void Awake()
         {
@@ -111,8 +112,9 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             _motor.IniciarSesion(escenario, metadatos, modo);
             _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
-            EstablecerHerramienta(ModoHerramienta220V.ManoOperar);
+            _herramientaActual = ModoHerramienta220V.ManoOperar;
 
+            OnHerramientaCambiada?.Invoke(_herramientaActual);
             OnSesionIniciada?.Invoke();
             OnEstadoTableroActualizado?.Invoke();
         }
@@ -147,9 +149,36 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
 
             _herramientaActual = herramienta;
-            if (herramienta == ModoHerramienta220V.TesterMultimetro && _motor.Multimetro.ModoActual == ModoMultimetro.Off)
+
+            if (SesionActiva)
             {
-                _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+                if (herramienta == ModoHerramienta220V.ReemplazarModulo)
+                {
+                    if (HayTensionEnTablero())
+                    {
+                        OnMensajeFeedback?.Invoke(
+                            "MODO INTERVENCIÓN: ¡Atención! Aún hay 220 V en el tablero. Cortá la PIA General y verificá 0 V antes de tocar un módulo.",
+                            EstiloHud.Alerta);
+                    }
+                    else if (!AlgunModuloVerificadoCeroVolts())
+                    {
+                        OnMensajeFeedback?.Invoke(
+                            "MODO INTERVENCIÓN: Recordá verificar 0 V con [2] Tester antes de reemplazar el módulo.",
+                            EstiloHud.Alerta);
+                    }
+                    else
+                    {
+                        OnMensajeFeedback?.Invoke(
+                            "MODO INTERVENCIÓN activo: hacé clic en el módulo DIN a reemplazar ([Esc] para cancelar).",
+                            EstiloHud.Alerta);
+                    }
+                }
+                else if (herramienta == ModoHerramienta220V.TesterMultimetro && _motor.Multimetro.ModoActual == ModoMultimetro.Off)
+                {
+                    OnMensajeFeedback?.Invoke(
+                        "El tester está en OFF: elegí V~ 600V o Ω en el panel derecho.",
+                        EstiloHud.Alerta);
+                }
             }
 
             OnHerramientaCambiada?.Invoke(_herramientaActual);
@@ -169,7 +198,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_herramientaActual == ModoHerramienta220V.TesterMultimetro)
             {
                 OnMensajeFeedback?.Invoke(
-                    "Modo TESTER activo: hacé clic en los bornes (Clic der.: Punta Negra | Clic izq.: Punta Roja) o cambiá a [1] MANO.",
+                    "Modo TESTER activo: tocá los bornes iluminados (Clic der.: Negra | Clic izq.: Roja) o pulsá [Esc] / [1] MANO.",
                     EstiloHud.Alerta);
                 return;
             }
@@ -179,13 +208,22 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (disparo)
             {
                 OnMensajeFeedback?.Invoke(
-                    "¡DISPARO DIFERENCIAL (>30 mA)! El disyuntor saltó al energizar circuito con fuga a tierra.",
+                    "¡SALTO DE DIFERENCIAL! Fuga a tierra detectada en una rama energizada.",
                     EstiloHud.Peligro);
+            }
+            else if (modulo == ModuloTablero220V.PiaGeneral)
+            {
+                OnMensajeFeedback?.Invoke(
+                    estado == EstadoLlave220V.Arriba
+                        ? "PIA General: ENERGIZADA (220 V aguas abajo)"
+                        : "PIA General: CORTADA (0 V aguas abajo)",
+                    estado == EstadoLlave220V.Arriba ? EstiloHud.Acento : EstiloHud.Exito);
             }
             else
             {
                 OnMensajeFeedback?.Invoke(
-                    CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo) + " -> " + (estado == EstadoLlave220V.Arriba ? "ON (Arriba)" : "OFF (Abajo)"),
+                    CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo)
+                        + (estado == EstadoLlave220V.Arriba ? ": ENERGIZADA (ON)" : ": CORTADA (OFF)"),
                     EstiloHud.Acento);
             }
         }
@@ -193,7 +231,17 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public void EjecutarReemplazoModulo(ModuloTablero220V modulo)
         {
             if (!SesionActiva) return;
+
             ResultadoIntervencion220V res = _motor.ReemplazarModulo(modulo);
+
+            // Auto-retorno inmediato a [1] MANO tras completar un reemplazo para evitar electrocuciones accidentales
+            if (SesionActiva && _herramientaActual != ModoHerramienta220V.ManoOperar)
+            {
+                _herramientaActual = ModoHerramienta220V.ManoOperar;
+                OnHerramientaCambiada?.Invoke(_herramientaActual);
+                OnEstadoTableroActualizado?.Invoke();
+            }
+
             Color color = res.OcurrioAccidenteFatal
                 ? EstiloHud.Peligro
                 : (res.InfraccionSinVerificarCeroVolts || res.PenalizacionCambiapiezas ? EstiloHud.Alerta : EstiloHud.Exito);
@@ -207,18 +255,69 @@ namespace TableroSimulador.Presentation.Monofasico220V
             OnBotonTestPresionado?.Invoke(disparo);
             OnMensajeFeedback?.Invoke(
                 disparo
-                    ? "Botón Test (T): Disparo mecánico/eléctrico verificado (Diferencial en estado DISPARADA)."
-                    : "Botón Test (T): Sin disparo (el diferencial no está arriba o no recibe 220 V en su entrada).",
+                    ? "¡Prueba exitosa! El botón Test (T) disparó el Diferencial correctamente."
+                    : _motor.UltimoMensajeDiagnostico,
                 disparo ? EstiloHud.Exito : EstiloHud.Alerta);
         }
 
         public void SeleccionarModoMultimetro(ModoMultimetro modo)
         {
             _motor.SeleccionarModoMultimetro(modo);
-            if (modo != ModoMultimetro.Off)
+
+            if (modo == ModoMultimetro.Off)
+            {
+                if (SesionActiva)
+                {
+                    OnMensajeFeedback?.Invoke("Multímetro en OFF. Elegí V~ 600V o Ω CONT. para medir.", EstiloHud.Secundario);
+                }
+                return;
+            }
+
+            if (_herramientaActual != ModoHerramienta220V.TesterMultimetro)
             {
                 EstablecerHerramienta(ModoHerramienta220V.TesterMultimetro);
             }
+
+            // Si ambas puntas ya estaban apoyadas, refrescar lectura inmediata en la nueva escala
+            if (SesionActiva
+                && _motor.Multimetro.PuntaNegraFijada.HasValue
+                && _motor.Multimetro.PuntaRojaActual.HasValue)
+            {
+                ResultadoMedicion med = _motor.Medir(
+                    _motor.Multimetro.PuntaNegraFijada.Value,
+                    _motor.Multimetro.PuntaRojaActual.Value);
+                EmitirFeedbackMedicion(med);
+            }
+        }
+
+        public void SoltarPuntasTester()
+        {
+            if (!SesionActiva) return;
+            if (!_motor.Multimetro.PuntaNegraFijada.HasValue && !_motor.Multimetro.PuntaRojaActual.HasValue)
+            {
+                return;
+            }
+
+            _motor.SoltarPuntas();
+            OnMensajeFeedback?.Invoke("Puntas del tester desconectadas del tablero.", EstiloHud.Secundario);
+        }
+
+        public void CerrarTesterAVolverMano()
+        {
+            if (!SesionActiva) return;
+            if (_motor.Multimetro.PuntaNegraFijada.HasValue || _motor.Multimetro.PuntaRojaActual.HasValue)
+            {
+                _motor.SoltarPuntas();
+            }
+
+            if (_herramientaActual != ModoHerramienta220V.ManoOperar)
+            {
+                _herramientaActual = ModoHerramienta220V.ManoOperar;
+                OnHerramientaCambiada?.Invoke(_herramientaActual);
+                OnEstadoTableroActualizado?.Invoke();
+            }
+
+            OnMensajeFeedback?.Invoke("Tester guardado. Herramienta activa: [1] MANO.", EstiloHud.Secundario);
         }
 
         public void FijarOSoltarPuntaNegra(BorneMonofasicoId borne)
@@ -233,14 +332,28 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_motor.Multimetro.PuntaNegraFijada.HasValue && _motor.Multimetro.PuntaNegraFijada.Value == borne)
             {
                 _motor.FijarPuntaNegra(null);
-                OnMensajeFeedback?.Invoke("Punta Negra (cocodrilo) desconectada.", EstiloHud.Secundario);
+                OnMensajeFeedback?.Invoke("Punta Negra desconectada.", EstiloHud.Secundario);
+                return;
+            }
+
+            if (_motor.Multimetro.ModoActual == ModoMultimetro.Off)
+            {
+                _motor.FijarPuntaNegra(borne);
+                OnMensajeFeedback?.Invoke("El tester está en OFF: elegí V~ 600V o Ω en el panel derecho.", EstiloHud.Alerta);
                 return;
             }
 
             _motor.FijarPuntaNegra(borne);
-            OnMensajeFeedback?.Invoke(
-                "Punta Negra (cocodrilo) fijada en: " + CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne),
-                EstiloHud.Acento);
+            if (_motor.Multimetro.PuntaRojaActual.HasValue && _motor.Multimetro.UltimaMedicion != null)
+            {
+                EmitirFeedbackMedicion(_motor.Multimetro.UltimaMedicion);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke(
+                    "Punta Negra fijada en " + CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne) + ". Tocá un borne con clic izq. para medir.",
+                    EstiloHud.Acento);
+            }
         }
 
         public void ApoyarPuntaRoja(BorneMonofasicoId borne)
@@ -252,11 +365,19 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 EstablecerHerramienta(ModoHerramienta220V.TesterMultimetro);
             }
 
+            if (_motor.Multimetro.ModoActual == ModoMultimetro.Off)
+            {
+                _motor.ApoyarPuntaRoja(borne);
+                OnMensajeFeedback?.Invoke("El tester está en OFF: elegí V~ 600V o Ω en el panel derecho.", EstiloHud.Alerta);
+                return;
+            }
+
             if (!_motor.Multimetro.PuntaNegraFijada.HasValue)
             {
                 _motor.ApoyarPuntaRoja(borne);
                 OnMensajeFeedback?.Invoke(
-                    "Fijá la Punta Negra (cocodrilo) con CLIC DERECHO en un borne de referencia (ej. Neutro Celeste o Barra PE).",
+                    "Punta Roja en " + CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne)
+                        + ". Fijá primero la Punta Negra con clic derecho en Neutro o Barra PE.",
                     EstiloHud.Alerta);
                 return;
             }
@@ -264,17 +385,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
             ResultadoMedicion? med = _motor.ApoyarPuntaRoja(borne);
             if (med != null)
             {
-                Color c = med.FusibleQuemadoActivo ? EstiloHud.Peligro : (med.VoltajeMedido >= 200.0 ? EstiloHud.Alerta : EstiloHud.Exito);
-                OnMensajeFeedback?.Invoke("TESTER: " + med.TextoDisplay + " — " + med.DescripcionTecnica, c);
+                EmitirFeedbackMedicion(med);
             }
         }
 
         public void ReemplazarFusibleTester()
         {
             if (!SesionActiva) return;
-            if (_motor.ReemplazarFusibleMultimetro())
+            if (_motor.ReemplazarFusible())
             {
-                OnMensajeFeedback?.Invoke("Fusible del multímetro reemplazado. Verificá la escala antes de medir.", EstiloHud.Alerta);
+                OnMensajeFeedback?.Invoke(
+                    "Fusible reemplazado. Elegí escala V~ 600V si vas a medir con tensión viva.",
+                    EstiloHud.Exito);
             }
         }
 
@@ -282,6 +404,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             if (!SesionActiva) return;
             string pista = _motor.SolicitarPista(out bool concedida);
+            OnPistaSolicitada?.Invoke(pista, concedida);
             OnMensajeFeedback?.Invoke(pista, concedida ? EstiloHud.Acento : EstiloHud.Alerta);
         }
 
@@ -304,6 +427,36 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public bool HayTensionEnTablero()
         {
             return _motor.ObtenerEstadoBorne(BorneMonofasicoId.PiaGeneral_SalidaL).TieneFase;
+        }
+
+        private bool AlgunModuloVerificadoCeroVolts()
+        {
+            return _motor.EstaModuloVerificadoCeroVolts(ModuloTablero220V.Diferencial)
+                || _motor.EstaModuloVerificadoCeroVolts(ModuloTablero220V.PiaC1Iluminacion)
+                || _motor.EstaModuloVerificadoCeroVolts(ModuloTablero220V.PiaC2Tomas)
+                || _motor.EstaModuloVerificadoCeroVolts(ModuloTablero220V.PiaC3Taller);
+        }
+
+        private void EmitirFeedbackMedicion(ResultadoMedicion med)
+        {
+            if (med.RazonDiagnostico == RazonDiagnostico220V.FusibleQuemado)
+            {
+                OnMensajeFeedback?.Invoke(
+                    "FUSIBLE QUEMADO: No midas Continuidad (Ω) con 220 V vivos. Presioná 'Reemplazar Fusible' en el tester.",
+                    EstiloHud.Peligro);
+                return;
+            }
+
+            if (med.RazonDiagnostico == RazonDiagnostico220V.TesterApagado)
+            {
+                OnMensajeFeedback?.Invoke(
+                    "El tester está en OFF: elegí V~ 600V o Ω en el panel derecho.",
+                    EstiloHud.Alerta);
+                return;
+            }
+
+            Color c = med.VoltajeMedido >= 200.0 ? EstiloHud.Alerta : EstiloHud.Exito;
+            OnMensajeFeedback?.Invoke("TESTER: " + med.TextoDisplay + " — " + med.DescripcionTecnica, c);
         }
 
         private void ManejarEstadoCambiado()
