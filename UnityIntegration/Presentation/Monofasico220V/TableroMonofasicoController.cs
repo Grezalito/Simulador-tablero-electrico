@@ -29,16 +29,21 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private ModoHerramienta220V _herramientaActual = ModoHerramienta220V.ManoOperar;
         private MetadatosSesion? _ultimosMetadatos;
         private EscenarioMonofasico220V _ultimoEscenario = EscenarioMonofasico220V.Nivel0_ExploracionYFlujo;
+        private PlantillaEscenario220V? _ultimaPlantilla;
         private ModoSimulacion _ultimoModo = ModoSimulacion.Guiado;
         private string _ultimaRutaJson = string.Empty;
         private bool _visionFlujo220VActiva;
+        private ModuloTablero220V? _moduloSeleccionadoParaArmado;
 
         public MotorTableroMonofasico Motor => _motor;
         public ModoHerramienta220V HerramientaActual => _herramientaActual;
         public bool SesionActiva => _motor.SesionActiva;
         public EscenarioMonofasico220V EscenarioActual => _motor.EscenarioActual;
         public ModoSimulacion ModoActual => _motor.ModoActual;
-        public bool VisionFlujo220VActiva => _visionFlujo220VActiva && _motor.ModoActual == ModoSimulacion.Guiado;
+        public bool ModoArmadoDinActivo => _motor.SesionActiva && _motor.RequiereArmadoDin && !_motor.ArmadoDinValidado;
+        public ModuloTablero220V? ModuloSeleccionadoParaArmado => _moduloSeleccionadoParaArmado;
+        public PlantillaValidada220V? PlantillaActiva => _motor.PlantillaActiva;
+        public bool VisionFlujo220VActiva => _visionFlujo220VActiva && _motor.ModoActual == ModoSimulacion.Guiado && !ModoArmadoDinActivo;
         public EstadoMultimetro Multimetro => _motor.Multimetro;
         public ResultadoEvaluacion220V? UltimoResultado => _motor.UltimoResultado;
         public string UltimaRutaJson => _ultimaRutaJson;
@@ -47,7 +52,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public bool CargaC2Activa => _motor.CargaC2Activa;
         public bool CargaC3Activa => _motor.CargaC3Activa;
         public bool PuedeAbrirCarpetaTelemetria => _exportador != null && _exportador.PuedeAbrirCarpeta;
-        public bool TieneSiguienteNivel => CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(_ultimoEscenario).HasValue;
+        public bool TieneSiguienteNivel => _ultimaPlantilla == null && CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(_ultimoEscenario).HasValue;
 
         public event Action? OnEstadoTableroActualizado;
         public event Action? OnSesionIniciada;
@@ -60,6 +65,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public event Action<ResultadoIntervencion220V>? OnModuloIntervenido;
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
         public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
+        public event Action<ResultadoValidacionArmadoDin>? OnArmadoDinValidado;
         public event Action<ResultadoEvaluacion220V, string>? OnSesionFinalizada;
         public event Action<string, Color>? OnMensajeFeedback;
         public event Action<string, bool>? OnPistaSolicitada;
@@ -81,6 +87,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnModuloIntervenido += ManejarModuloIntervenido;
             _motor.OnAccidenteElectrico += ManejarAccidenteElectrico;
             _motor.OnObjetivoCompletado += ManejarObjetivoCompletado;
+            _motor.OnArmadoDinValidado += ManejarArmadoDinValidado;
             _motor.OnSesionFinalizada += ManejarSesionFinalizada;
         }
 
@@ -93,6 +100,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnModuloIntervenido -= ManejarModuloIntervenido;
             _motor.OnAccidenteElectrico -= ManejarAccidenteElectrico;
             _motor.OnObjetivoCompletado -= ManejarObjetivoCompletado;
+            _motor.OnArmadoDinValidado -= ManejarArmadoDinValidado;
             _motor.OnSesionFinalizada -= ManejarSesionFinalizada;
         }
 
@@ -113,9 +121,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
             MetadatosSesion metadatos)
         {
             _ultimoEscenario = escenario;
+            _ultimaPlantilla = null;
             _ultimoModo = modo;
             _ultimosMetadatos = metadatos;
             _ultimaRutaJson = string.Empty;
+            _moduloSeleccionadoParaArmado = null;
 
             _motor.IniciarSesion(escenario, metadatos, modo);
             // En Nivel 1 arranca en Off para que el alumno practique seleccionar V~ 600V; en el resto arranca listo en V~ 600V
@@ -133,9 +143,270 @@ namespace TableroSimulador.Presentation.Monofasico220V
             OnEstadoTableroActualizado?.Invoke();
         }
 
+        public ResultadoValidacionPlantilla220V IniciarNuevaSesionDesdePlantilla(
+            PlantillaEscenario220V plantilla,
+            ModoSimulacion modo,
+            MetadatosSesion metadatos)
+        {
+            ResultadoValidacionPlantilla220V val = _motor.IniciarDesdePlantilla(plantilla, modo, metadatos);
+            if (!val.EsValida || val.PlantillaSanitizada == null)
+            {
+                return val;
+            }
+
+            _ultimaPlantilla = plantilla;
+            _ultimoEscenario = val.PlantillaSanitizada.EscenarioBase;
+            _ultimoModo = modo;
+            _ultimosMetadatos = metadatos;
+            _ultimaRutaJson = string.Empty;
+            _moduloSeleccionadoParaArmado = null;
+
+            _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            _herramientaActual = ModoHerramienta220V.ManoOperar;
+            _visionFlujo220VActiva = false;
+
+            OnHerramientaCambiada?.Invoke(_herramientaActual);
+            OnVisionFlujo220VCambiada?.Invoke(false);
+            OnSesionIniciada?.Invoke();
+            OnEstadoTableroActualizado?.Invoke();
+            return val;
+        }
+
         public void ReiniciarSesionActual()
         {
+            if (_ultimaPlantilla != null)
+            {
+                MetadatosSesion baseMeta = _ultimosMetadatos ?? new MetadatosSesion(
+                    simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
+                    modo: _ultimoModo);
+
+                MetadatosSesion renovados = new MetadatosSesion(
+                    sesionId: null,
+                    simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
+                    schemaVersion: MetadatosSesion.SchemaVersionPorDefecto,
+                    nombreOperario: baseMeta.NombreOperario,
+                    identificadorOperario: baseMeta.IdentificadorOperario,
+                    institucionOEmpresa: baseMeta.InstitucionOEmpresa,
+                    cohorteOCurso: baseMeta.CohorteOCurso,
+                    modo: _ultimoModo,
+                    escenario: baseMeta.Escenario,
+                    plataforma: baseMeta.Plataforma,
+                    versionSimulador: baseMeta.VersionSimulador);
+
+                IniciarNuevaSesionDesdePlantilla(_ultimaPlantilla, _ultimoModo, renovados);
+                return;
+            }
+
             IniciarConEscenario(_ultimoEscenario);
+        }
+
+        public void SeleccionarModuloBandejaArmado(ModuloTablero220V modulo)
+        {
+            if (!ModoArmadoDinActivo) return;
+
+            if (_moduloSeleccionadoParaArmado.HasValue && _moduloSeleccionadoParaArmado.Value == modulo)
+            {
+                _moduloSeleccionadoParaArmado = null;
+                OnMensajeFeedback?.Invoke("Selección de módulo cancelada.", EstiloHud.Secundario);
+                OnEstadoTableroActualizado?.Invoke();
+                return;
+            }
+
+            _moduloSeleccionadoParaArmado = modulo;
+            OnMensajeFeedback?.Invoke(
+                "Módulo elegido: " + ObtenerNombreModuloDinamico(modulo) + ". Hacé clic en una ranura POS 1..POS 5 del riel DIN.",
+                EstiloHud.Acento);
+            OnEstadoTableroActualizado?.Invoke();
+        }
+
+        public void InteractuarRanuraDin(int slotIndex)
+        {
+            if (!ModoArmadoDinActivo) return;
+            if (slotIndex < 0 || slotIndex >= ValidadorArmadoDinAEA.CantidadRanuras) return;
+
+            if (_moduloSeleccionadoParaArmado.HasValue)
+            {
+                ModuloTablero220V mod = _moduloSeleccionadoParaArmado.Value;
+                _motor.ColocarModuloEnSlotDin(slotIndex, mod);
+                _moduloSeleccionadoParaArmado = null;
+                OnMensajeFeedback?.Invoke(
+                    ObtenerNombreModuloDinamico(mod) + " montado en POS " + (slotIndex + 1) + ".",
+                    EstiloHud.Acento);
+                return;
+            }
+
+            ModuloTablero220V? actual = _motor.ObtenerModuloEnSlotDin(slotIndex);
+            if (actual.HasValue)
+            {
+                _motor.QuitarModuloDeSlotDin(slotIndex);
+                OnMensajeFeedback?.Invoke(
+                    ObtenerNombreModuloDinamico(actual.Value) + " devuelto a la bandeja inferior.",
+                    EstiloHud.Secundario);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke(
+                    "Elegí primero un módulo de la bandeja inferior y luego hacé clic en POS " + (slotIndex + 1) + ".",
+                    EstiloHud.Alerta);
+            }
+        }
+
+        public void InteractuarModuloEnArmadoDin(ModuloTablero220V modulo)
+        {
+            if (!ModoArmadoDinActivo) return;
+
+            int slotActual = -1;
+            for (int i = 0; i < ValidadorArmadoDinAEA.CantidadRanuras; i++)
+            {
+                ModuloTablero220V? enSlot = _motor.ObtenerModuloEnSlotDin(i);
+                if (enSlot.HasValue && enSlot.Value == modulo)
+                {
+                    slotActual = i;
+                    break;
+                }
+            }
+
+            if (slotActual < 0) return;
+
+            if (_moduloSeleccionadoParaArmado.HasValue)
+            {
+                ModuloTablero220V seleccionado = _moduloSeleccionadoParaArmado.Value;
+                if (seleccionado == modulo)
+                {
+                    _motor.QuitarModuloDeSlotDin(slotActual);
+                    _moduloSeleccionadoParaArmado = null;
+                    OnMensajeFeedback?.Invoke(
+                        ObtenerNombreModuloDinamico(modulo) + " devuelto a la bandeja inferior.",
+                        EstiloHud.Secundario);
+                    return;
+                }
+
+                // Si el seleccionado ya estaba en otro slot, intercambiamos ambos; si estaba en bandeja, reemplaza este slot
+                int slotOtro = -1;
+                for (int i = 0; i < ValidadorArmadoDinAEA.CantidadRanuras; i++)
+                {
+                    ModuloTablero220V? enSlot = _motor.ObtenerModuloEnSlotDin(i);
+                    if (enSlot.HasValue && enSlot.Value == seleccionado)
+                    {
+                        slotOtro = i;
+                        break;
+                    }
+                }
+
+                if (slotOtro >= 0)
+                {
+                    _motor.IntercambiarSlotsDin(slotActual, slotOtro);
+                    OnMensajeFeedback?.Invoke(
+                        "Intercambiados POS " + (slotActual + 1) + " y POS " + (slotOtro + 1) + ".",
+                        EstiloHud.Acento);
+                }
+                else
+                {
+                    _motor.ColocarModuloEnSlotDin(slotActual, seleccionado);
+                    OnMensajeFeedback?.Invoke(
+                        ObtenerNombreModuloDinamico(seleccionado) + " montado en POS " + (slotActual + 1) + " (el anterior volvió a la bandeja).",
+                        EstiloHud.Acento);
+                }
+
+                _moduloSeleccionadoParaArmado = null;
+                return;
+            }
+
+            _motor.QuitarModuloDeSlotDin(slotActual);
+            OnMensajeFeedback?.Invoke(
+                ObtenerNombreModuloDinamico(modulo) + " devuelto a la bandeja inferior para reubicar.",
+                EstiloHud.Secundario);
+        }
+
+        public void ValidarArmadoDin()
+        {
+            if (!ModoArmadoDinActivo) return;
+
+            ResultadoValidacionArmadoDin res = _motor.ValidarArmadoDinActual();
+            if (res.EsValido)
+            {
+                _moduloSeleccionadoParaArmado = null;
+                OnMensajeFeedback?.Invoke(
+                    res.ResumenTecnico + " Ahora energizá las llaves y probá el botón Test (T).",
+                    EstiloHud.Exito);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke(res.ResumenTecnico, EstiloHud.Peligro);
+            }
+        }
+
+        public string ObtenerNombreCircuito(int numeroCircuito)
+        {
+            PlantillaValidada220V? p = _motor.PlantillaActiva;
+            if (p != null)
+            {
+                if (numeroCircuito == 1) return p.NombreC1;
+                if (numeroCircuito == 2) return p.NombreC2;
+                if (numeroCircuito == 3) return p.NombreC3;
+            }
+
+            if (numeroCircuito == 1) return "Luces";
+            if (numeroCircuito == 2) return "Tomas";
+            return "Taller";
+        }
+
+        public string ObtenerCalibreCircuito(int numeroCircuito)
+        {
+            PlantillaValidada220V? p = _motor.PlantillaActiva;
+            if (p != null)
+            {
+                if (numeroCircuito == 1) return p.CalibreC1;
+                if (numeroCircuito == 2) return p.CalibreC2;
+                if (numeroCircuito == 3) return p.CalibreC3;
+            }
+
+            if (numeroCircuito == 1) return "IUG C10";
+            if (numeroCircuito == 2) return "TUG C16";
+            return "TUE C20";
+        }
+
+        public string ObtenerNombreModuloDinamico(ModuloTablero220V modulo)
+        {
+            if (_motor.PlantillaActiva == null)
+            {
+                return CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo);
+            }
+
+            switch (modulo)
+            {
+                case ModuloTablero220V.PiaC1Iluminacion:
+                    return "Térmica C1 " + _motor.PlantillaActiva.NombreC1 + " (" + _motor.PlantillaActiva.CalibreC1 + ")";
+                case ModuloTablero220V.PiaC2Tomas:
+                    return "Térmica C2 " + _motor.PlantillaActiva.NombreC2 + " (" + _motor.PlantillaActiva.CalibreC2 + ")";
+                case ModuloTablero220V.PiaC3Taller:
+                    return "Térmica C3 " + _motor.PlantillaActiva.NombreC3 + " (" + _motor.PlantillaActiva.CalibreC3 + ")";
+                default:
+                    return CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo);
+            }
+        }
+
+        public string ObtenerNombreBorneDinamico(BorneMonofasicoId borne)
+        {
+            PlantillaValidada220V? p = _motor.PlantillaActiva;
+            if (p == null)
+            {
+                return CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne);
+            }
+
+            int id = (int)borne;
+            if (id >= 8 && id <= 19)
+            {
+                int circ = (id - 8) / 4 + 1;
+                int sub = (id - 8) % 4;
+                string nom = ObtenerNombreCircuito(circ);
+                string suf = sub == 0 ? "Entrada L (Marrón)"
+                    : (sub == 1 ? "Entrada N (Celeste)"
+                    : (sub == 2 ? "Salida L (Marrón)" : "Salida N (Celeste)"));
+                return "Térmica C" + circ + " " + nom + " · " + suf;
+            }
+
+            return CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne);
         }
 
         public void IniciarSiguienteNivel()
@@ -569,6 +840,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private void ManejarObjetivoCompletado(ObjetivoPractica220V objetivo)
         {
             OnObjetivoCompletado?.Invoke(objetivo);
+        }
+
+        private void ManejarArmadoDinValidado(ResultadoValidacionArmadoDin resultado)
+        {
+            OnArmadoDinValidado?.Invoke(resultado);
         }
 
         private void ManejarSesionFinalizada(ResultadoEvaluacion220V resultado)

@@ -36,6 +36,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private static readonly Color EmisionFlujo220V = new Color(2.15f, 0.92f, 0.12f, 1f);
         private static readonly Color ColorLcd3DNormal = new Color(0.68f, 0.98f, 0.72f, 1f);
         private static readonly Color ColorLcd3DPeligro = new Color(1.0f, 0.34f, 0.28f, 1f);
+        private static readonly Color ColorRanuraLibreBase = new Color(0.16f, 0.24f, 0.34f, 1f);
+        private static readonly Color ColorRanuraEsperandoBase = new Color(0.20f, 0.58f, 0.76f, 1f);
+        private static readonly Color EmisionRanuraEsperando = new Color(0.15f, 0.65f, 0.88f, 1f);
+        private static readonly float[] PosicionesXSlotsDin = new float[] { -0.20f, -0.10f, 0.00f, 0.10f, 0.20f };
 
         private const int SegmentosCableSonda = 10;
 
@@ -43,19 +47,31 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private TableroMonofasicoController? _controlador;
 
         [Header("5 Módulos DIN (Orden: ITM General, Disyuntor, C1, C2, C3)")]
+        [SerializeField] private Transform[] _modulosDinRoots = new Transform[5];
         [SerializeField] private Transform[] _pivotesPalancas = new Transform[5];
         [SerializeField] private Renderer[] _ventanasEstado = new Renderer[5];
         [SerializeField] private Transform? _botonTestVisual;
         [SerializeField] private Text? _textoEstadoDiferencial;
+        [SerializeField] private Text? _textoEtiquetaModuloC1;
+        [SerializeField] private Text? _textoEtiquetaModuloC2;
+        [SerializeField] private Text? _textoEtiquetaModuloC3;
         [SerializeField] private float _anguloArribaX = -32f;
         [SerializeField] private float _anguloAbajoX = 32f;
         [SerializeField] private float _anguloDisparadaX = 12f;
         [SerializeField] private float _velocidadPalanca = 15f;
 
+        [Header("Armado Normativo DIN (Nivel 1B)")]
+        [SerializeField] private GameObject? _raizCableadoCurvo;
+        [SerializeField] private GameObject? _raizRanurasArmadoDin;
+        [SerializeField] private Renderer[] _renderersRanurasDin = new Renderer[5];
+
         [Header("3 Testigos de Carga (C1 Luces, C2 Tomas, C3 Taller)")]
         [SerializeField] private Renderer? _testigoCargaC1;
         [SerializeField] private Renderer? _testigoCargaC2;
         [SerializeField] private Renderer? _testigoCargaC3;
+        [SerializeField] private Text? _textoNombreTestigoC1;
+        [SerializeField] private Text? _textoNombreTestigoC2;
+        [SerializeField] private Text? _textoNombreTestigoC3;
         [SerializeField] private Text? _textoEstadoTestigoC1;
         [SerializeField] private Text? _textoEstadoTestigoC2;
         [SerializeField] private Text? _textoEstadoTestigoC3;
@@ -211,6 +227,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             ActualizarEtiquetaDiferencial(_controlador.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
 
+            SincronizarArmadoDinYEtiquetas();
+
             ActualizarTestigo(_testigoCargaC1, _textoEstadoTestigoC1, _controlador.CargaC1Activa);
             ActualizarTestigo(_testigoCargaC2, _textoEstadoTestigoC2, _controlador.CargaC2Activa);
             ActualizarTestigo(_testigoCargaC3, _textoEstadoTestigoC3, _controlador.CargaC3Activa);
@@ -223,6 +241,99 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             ActualizarPunta3D(_puntaNegra3D, _cablePuntaNegra, _controlador.Multimetro.PuntaNegraFijada, origenNegra, -14f, -18f);
             ActualizarPunta3D(_puntaRoja3D, _cablePuntaRoja, _controlador.Multimetro.PuntaRojaActual, origenRoja, -10f, 18f);
+        }
+
+        private void SincronizarArmadoDinYEtiquetas()
+        {
+            if (_controlador == null) return;
+
+            bool enArmado = _controlador.ModoArmadoDinActivo;
+            if (_raizCableadoCurvo != null && _raizCableadoCurvo.activeSelf == enArmado)
+            {
+                _raizCableadoCurvo.SetActive(!enArmado);
+            }
+            if (_raizRanurasArmadoDin != null && _raizRanurasArmadoDin.activeSelf != enArmado)
+            {
+                _raizRanurasArmadoDin.SetActive(enArmado);
+            }
+
+            // Posicionar y mostrar/ocultar los 5 módulos DIN según las ranuras asignadas
+            for (int m = 0; m < 5 && m < _modulosDinRoots.Length; m++)
+            {
+                Transform? modRoot = _modulosDinRoots[m];
+                if (modRoot == null) continue;
+
+                ModuloTablero220V modulo = (ModuloTablero220V)m;
+                int slotEncontrado = -1;
+                for (int s = 0; s < ValidadorArmadoDinAEA.CantidadRanuras; s++)
+                {
+                    ModuloTablero220V? enSlot = _controlador.Motor.ObtenerModuloEnSlotDin(s);
+                    if (enSlot.HasValue && enSlot.Value == modulo)
+                    {
+                        slotEncontrado = s;
+                        break;
+                    }
+                }
+
+                if (enArmado)
+                {
+                    bool colocado = slotEncontrado >= 0;
+                    if (modRoot.gameObject.activeSelf != colocado)
+                    {
+                        modRoot.gameObject.SetActive(colocado);
+                    }
+                    if (colocado)
+                    {
+                        Vector3 pos = modRoot.localPosition;
+                        pos.x = PosicionesXSlotsDin[slotEncontrado];
+                        modRoot.localPosition = pos;
+                    }
+                }
+                else
+                {
+                    if (!modRoot.gameObject.activeSelf)
+                    {
+                        modRoot.gameObject.SetActive(true);
+                    }
+                    int slotFinal = slotEncontrado >= 0 ? slotEncontrado : m;
+                    Vector3 pos = modRoot.localPosition;
+                    pos.x = PosicionesXSlotsDin[slotFinal];
+                    modRoot.localPosition = pos;
+                }
+            }
+
+            // Resaltar ranuras libres con MaterialPropertyBlock cuando hay un módulo seleccionado en la bandeja
+            if (enArmado && _renderersRanurasDin != null)
+            {
+                bool haySeleccion = _controlador.ModuloSeleccionadoParaArmado.HasValue;
+                for (int s = 0; s < _renderersRanurasDin.Length && s < ValidadorArmadoDinAEA.CantidadRanuras; s++)
+                {
+                    Renderer? r = _renderersRanurasDin[s];
+                    if (r == null) continue;
+                    bool ocupada = _controlador.Motor.ObtenerModuloEnSlotDin(s).HasValue;
+                    bool destacar = haySeleccion && !ocupada;
+                    AplicarColorMpb(
+                        r,
+                        destacar ? ColorRanuraEsperandoBase : ColorRanuraLibreBase,
+                        destacar ? EmisionRanuraEsperando : Color.black);
+                }
+            }
+
+            // Adaptar etiquetas 3D de testigos inferiores y módulos C1/C2/C3 a la plantilla JSON activa
+            string nomC1 = _controlador.ObtenerNombreCircuito(1).ToUpperInvariant();
+            string calC1 = _controlador.ObtenerCalibreCircuito(1).ToUpperInvariant();
+            string nomC2 = _controlador.ObtenerNombreCircuito(2).ToUpperInvariant();
+            string calC2 = _controlador.ObtenerCalibreCircuito(2).ToUpperInvariant();
+            string nomC3 = _controlador.ObtenerNombreCircuito(3).ToUpperInvariant();
+            string calC3 = _controlador.ObtenerCalibreCircuito(3).ToUpperInvariant();
+
+            if (_textoNombreTestigoC1 != null) _textoNombreTestigoC1.text = "C1 " + nomC1 + " (" + calC1 + ")";
+            if (_textoNombreTestigoC2 != null) _textoNombreTestigoC2.text = "C2 " + nomC2 + " (" + calC2 + ")";
+            if (_textoNombreTestigoC3 != null) _textoNombreTestigoC3.text = "C3 " + nomC3 + " (" + calC3 + ")";
+
+            if (_textoEtiquetaModuloC1 != null) _textoEtiquetaModuloC1.text = "TÉRMICA C1\n" + nomC1 + " · " + calC1;
+            if (_textoEtiquetaModuloC2 != null) _textoEtiquetaModuloC2.text = "TÉRMICA C2\n" + nomC2 + " · " + calC2;
+            if (_textoEtiquetaModuloC3 != null) _textoEtiquetaModuloC3.text = "TÉRMICA C3\n" + nomC3 + " · " + calC3;
         }
 
         private void SincronizarFlujo220V()

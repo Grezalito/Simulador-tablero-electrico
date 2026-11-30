@@ -55,6 +55,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnFusibleQuemado += ManejarFusibleQuemado;
                 _controlador.OnAccidenteElectrico += ManejarAccidente;
                 _controlador.OnObjetivoCompletado += ManejarObjetivoCompletado;
+                _controlador.OnArmadoDinValidado += ManejarArmadoDinValidado;
                 _controlador.OnSesionFinalizada += ManejarSesionFinalizada;
             }
         }
@@ -68,6 +69,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnFusibleQuemado -= ManejarFusibleQuemado;
                 _controlador.OnAccidenteElectrico -= ManejarAccidente;
                 _controlador.OnObjetivoCompletado -= ManejarObjetivoCompletado;
+                _controlador.OnArmadoDinValidado -= ManejarArmadoDinValidado;
                 _controlador.OnSesionFinalizada -= ManejarSesionFinalizada;
             }
 
@@ -195,6 +197,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador != null && _controlador.ModoActual == ModoSimulacion.Guiado)
             {
                 Reproducir(_clipObjetivoCompletado, 0.58f);
+            }
+        }
+
+        private void ManejarArmadoDinValidado(ResultadoValidacionArmadoDin resultado)
+        {
+            if (resultado.EsValido)
+            {
+                Reproducir(_clipObjetivoCompletado, 0.70f);
+            }
+            else
+            {
+                Reproducir(_clipDisparoDiferencial, 0.55f);
             }
         }
 

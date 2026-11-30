@@ -13,7 +13,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         BotonTestDiferencial = 1,
         CuerpoModulo = 2,
         BorneMedicion = 3,
-        MultimetroFisico3D = 4
+        MultimetroFisico3D = 4,
+        RanuraArmadoDin = 5
     }
 
     /// <summary>
@@ -50,6 +51,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private TipoElemento220V _tipoElemento = TipoElemento220V.PalancaModulo;
         [SerializeField] private ModuloTablero220V _modulo = ModuloTablero220V.PiaGeneral;
         [SerializeField] private BorneMonofasicoId _borne = BorneMonofasicoId.BarraPE;
+        [SerializeField] private int _indiceSlotDin = 0;
         [SerializeField] private TableroMonofasicoController? _controlador;
 
         [Header("Resaltado y Pads de Contacto")]
@@ -74,6 +76,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public TipoElemento220V TipoElemento => _tipoElemento;
         public ModuloTablero220V Modulo => _modulo;
         public BorneMonofasicoId Borne => _borne;
+        public int IndiceSlotDin => _indiceSlotDin;
 
         private void Awake()
         {
@@ -124,6 +127,21 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public void InteractuarClicIzquierdo()
         {
             if (!isActiveAndEnabled || _controlador == null || !_controlador.SesionActiva) return;
+
+            if (_tipoElemento == TipoElemento220V.RanuraArmadoDin)
+            {
+                _controlador.InteractuarRanuraDin(_indiceSlotDin);
+                return;
+            }
+
+            if (_controlador.ModoArmadoDinActivo
+                && (_tipoElemento == TipoElemento220V.CuerpoModulo
+                    || _tipoElemento == TipoElemento220V.PalancaModulo
+                    || _tipoElemento == TipoElemento220V.BotonTestDiferencial))
+            {
+                _controlador.InteractuarModuloEnArmadoDin(_modulo);
+                return;
+            }
 
             switch (_tipoElemento)
             {
@@ -179,13 +197,19 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 case TipoElemento220V.PalancaModulo:
                 case TipoElemento220V.CuerpoModulo:
-                    return CatalogoTextosMonofasico220V.ObtenerNombreModulo(_modulo);
+                    return _controlador != null
+                        ? _controlador.ObtenerNombreModuloDinamico(_modulo)
+                        : CatalogoTextosMonofasico220V.ObtenerNombreModulo(_modulo);
                 case TipoElemento220V.BotonTestDiferencial:
                     return "Botón Test (T) · Disyuntor Diferencial (ID 40A / 30mA)";
                 case TipoElemento220V.BorneMedicion:
-                    return CatalogoTextosMonofasico220V.ObtenerNombreBorne(_borne);
+                    return _controlador != null
+                        ? _controlador.ObtenerNombreBorneDinamico(_borne)
+                        : CatalogoTextosMonofasico220V.ObtenerNombreBorne(_borne);
                 case TipoElemento220V.MultimetroFisico3D:
                     return "Multímetro Digital CAT III 600V";
+                case TipoElemento220V.RanuraArmadoDin:
+                    return "Ranura Riel DIN · POS " + (_indiceSlotDin + 1) + (_indiceSlotDin == 0 ? " (Entrada lado línea)" : string.Empty);
                 default:
                     return name;
             }
@@ -204,6 +228,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
                     return CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(_borne);
                 case TipoElemento220V.MultimetroFisico3D:
                     return "Instrumento de medición V~ 600V y Ω Continuidad con fusible de protección real.";
+                case TipoElemento220V.RanuraArmadoDin:
+                    return "Posición de montaje en riel DIN Omega 35 mm según normativa AEA 90364.";
                 default:
                     return "Elemento interactuable del tablero monofásico 220 V.";
             }
@@ -211,6 +237,28 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
         public string ObtenerAccionTooltip(ModoHerramienta220V herramienta)
         {
+            if (_tipoElemento == TipoElemento220V.RanuraArmadoDin)
+            {
+                if (_controlador != null && _controlador.ModuloSeleccionadoParaArmado.HasValue)
+                {
+                    return "Clic izq.: Montar " + _controlador.ObtenerNombreModuloDinamico(_controlador.ModuloSeleccionadoParaArmado.Value)
+                        + " en POS " + (_indiceSlotDin + 1);
+                }
+                return "Elegí un módulo en la bandeja inferior y hacé clic aquí para montarlo";
+            }
+
+            if (_controlador != null && _controlador.ModoArmadoDinActivo
+                && (_tipoElemento == TipoElemento220V.CuerpoModulo
+                    || _tipoElemento == TipoElemento220V.PalancaModulo
+                    || _tipoElemento == TipoElemento220V.BotonTestDiferencial))
+            {
+                if (_controlador.ModuloSeleccionadoParaArmado.HasValue)
+                {
+                    return "Clic izq.: Intercambiar por " + _controlador.ObtenerNombreModuloDinamico(_controlador.ModuloSeleccionadoParaArmado.Value);
+                }
+                return "Clic izq.: Devolver este módulo a la bandeja inferior";
+            }
+
             switch (_tipoElemento)
             {
                 case TipoElemento220V.PalancaModulo:

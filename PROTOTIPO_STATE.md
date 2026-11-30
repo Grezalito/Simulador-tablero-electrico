@@ -1,11 +1,16 @@
 # Estado del Prototipo — Simulador de Seguridad Eléctrica (Módulo 1 · 220 V + Módulo 2 · 380 V)
 
-- **Estado actual:** `Módulo 1 (Tablero Monofásico 220 V MR-Ready) completo en calidad demo profesional: 7 niveles progresivos (Nivel 0 al 6), validación positiva en vivo (✓), física real de cortocircuito C3 y neutro cortado C2, 9 invariantes formales exhaustivos, salto visual 3D con mallas DIN esculpidas + cables curvos Bézier + multímetro físico 3D + carátulas 1024x1024 100% argentinas (AEA 90364 / IRAM 2183), Flujo 220V [F], Mini Unifilar AEA [U], optimización Zero-GC para 90 Hz y ConfiguradorRealidadMixta220V. Módulo 2 (380 V · 5 Reglas de Oro) intacto. 64/64 tests xUnit aprobados en ~45 ms (26 Módulo 2 + 28 Módulo 1 + 10 Invariantes/Propiedades), Roslyn -warnaserror+ OK para Desktop y UNITY_ANDROID (0 errores / 0 warnings), validado en Unity 6000.4.6f1 vía MCP (reconstrucción idempotente 2x, 0 errores de proyecto en Console, captura única 3D verificada) y commiteado en feat/modulo1-completo-visual3d-invariantes-mr. Sin git push.`
-- **Rama actual:** `feat/modulo1-completo-visual3d-invariantes-mr`
+- **Estado actual:** `Sprint de Productización completo: Nivel 1B de Armado Normativo en Riel DIN (AEA 90364, 8 niveles oficiales en Módulo 1, validado exhaustivamente sobre 5! = 120 permutaciones), Sistema de Plantillas JSON Institucionales con detección automática en StreamingAssets + persistentDataPath y 2 plantillas reales de ejemplo, Menú Principal Unificado (MenuPrincipal.unity) conectando Módulo 1 (220 V) y Módulo 2 (380 V), Build Settings configurados (0: MenuPrincipal, 1: TableroMonofasico220V, 2: TableroElectrico) y compilador Windows x64 (.exe). Módulo 2 (380 V · 5 Reglas de Oro) intacto. 78/78 tests xUnit aprobados en ~62 ms (26 Módulo 2 + 28 Módulo 1 + 24 Invariantes/Propiedades incluyendo Inv-10 120 permutaciones DIN e Inv-11 plantillas JSON), Roslyn -warnaserror+ OK para Domain, Presentation Desktop, UNITY_ANDROID y Editor (0 errores / 0 warnings), validado en Unity 6000.4.6f1 vía MCP (reconstrucción idempotente 2x de Módulo 1 y Menú Principal, 0 errores de proyecto en Console, captura única de MenuPrincipal.unity verificada) y commiteado en feat/productizacion-armado-plantillas-y-menu. Sin git push.`
+- **Rama actual:** `feat/productizacion-armado-plantillas-y-menu`
 - **Proyecto Unity 6:** `C:\Users\catra\SimuladorTableroVR` (scripts en `C:\Users\catra\SimuladorTableroVR\Assets\_Project\Scripts`)
-- **Escenas Unity:**
-  - **Módulo 1 (220 V ~ 50 Hz MR-Ready):** `Assets\_Project\Scenes\TableroMonofasico220V.unity` (`Simulador/Construir Escena Módulo 1 (Tablero 220V)`)
-  - **Módulo 2 (380 V ~ 50 Hz · 5 Reglas de Oro):** `Assets\_Project\Scenes\TableroElectrico.unity` (`Simulador/Construir Escena Tablero Greybox`)
+- **Escenas Unity (registradas en `EditorBuildSettings.scenes`):**
+  - **0 · Menú Principal Unificado:** `Assets\_Project\Scenes\MenuPrincipal.unity` (`Simulador/Construir Menú Principal`)
+  - **1 · Módulo 1 (220 V ~ 50 Hz MR-Ready):** `Assets\_Project\Scenes\TableroMonofasico220V.unity` (`Simulador/Construir Escena Módulo 1 (Tablero 220V)`)
+  - **2 · Módulo 2 (380 V ~ 50 Hz · 5 Reglas de Oro):** `Assets\_Project\Scenes\TableroElectrico.unity` (`Simulador/Construir Escena Tablero Greybox`)
+- **Plantillas JSON Institucionales de Ejemplo (`StreamingAssets/PlantillasEscenarios/`):**
+  - `escuela_tecnica_taller_soldadura.json` (Cortocircuito C3 · Soldadora / Fuerza · Modo Evaluación)
+  - `comercio_heladeras_fuga_tierra.json` (Fuga a tierra C2 · Heladeras Comerciales · Modo Práctica)
+- **Compilador Build Windows x64:** `Simulador/Compilar Build Windows x64 (.exe)` → `C:\Users\catra\SimuladorTableroVR\Builds\Windows\SimuladorElectricoAR.exe`
 - **Versión del Editor Unity:** `6000.4.6f1`
 
 ## Regla de flujo de trabajo
@@ -22,16 +27,18 @@
 ### Módulo 1 — Tablero Seccional Monofásico 220 V ~ 50 Hz ("Solo el Tablero" MR-Ready · AEA 90364 / IRAM 2183)
 - **Dominio puro (`TableroSimulador.Domain/Monofasico220V/`):**
   - Topología normativa AEA 90364 / IRAM 2183: 5 módulos DIN bipolares (`ITM General C25`, `Disyuntor Diferencial ID 40A / 30mA` con botón `Test (T)`, `Térmica C1 Iluminación IUG C10`, `Térmica C2 Tomas TUG C16`, `Térmica C3 Taller TUE C20`) + `Bornera PAT / PE` = **21 bornes medibles reales**.
-  - **7 Niveles progresivos (Nivel 0 al 6):**
+  - **8 Niveles progresivos (Nivel 0, Nivel 1, Nivel 1B Armado DIN y Niveles 2 al 6):**
     - `Nivel 0`: Anatomía y Flujo 220 V (sin falla, sin accidentes bloqueantes).
     - `Nivel 1`: Escuela de Multímetro Paso a Paso (`V~ 600V` y `Ω Continuidad` segura en `0 V`).
+    - `Nivel 1B`: Armado Normativo en Riel DIN (AEA 90364) con `ValidadorArmadoDinAEA` (ITM General C25 en POS 1, Disyuntor ID 40A/30mA en POS 2, C1/C2/C3 en POS 3..5) + energización y prueba `Test (T)`.
     - `Nivel 2`: Inspección y Protecciones (Tablero Sano + tríada `L–N / L–PAT / N–PAT` + botón `Test (T)`).
     - `Nivel 3`: Fuga a Tierra en C2 Tomas (disparo instantáneo del Disyuntor + método de descarte).
     - `Nivel 4`: Cortocircuito en C3 Taller (disparo magnético selectivo únicamente de `Térmica C3`, sin caída del Disyuntor).
     - `Nivel 5`: Neutro Cortado en C2 Tomas (`C2.SalidaL – PAT = 220 V~`, `C2.SalidaL – C2.EntradaN = 220 V~`, `C2.SalidaL – C2.SalidaN = 0 V~` flotante).
     - `Nivel 6`: Falla Oculta en Térmica C1 + intervención segura con corte de `ITM General C25` y verificación `0 V~`.
+  - **Plantillas JSON Institucionales (`PlantillaEscenario220V` + `ValidadorPlantilla220V` + `CargadorPlantillasUnity220V`):** Detección automática en `StreamingAssets/PlantillasEscenarios` y `persistentDataPath/PlantillasEscenarios`, validación tolerante a errores, adaptación dinámica de testigos 3D, tooltips, Mini Unifilar y consigna, e inclusión de `id` y `titulo` en telemetría JSON v1.0.
   - **Sistema de Micro-Validación Positiva en Vivo (`ObjetivoPractica220V` + `EvaluadorObjetivos220V`):** Hitos ordenados con confirmación inmediata (`✓`), chime armónico y `ObtenerEstadoUnifilar()` Zero-GC (`struct`).
-  - **Verificación Formal Exhaustiva (`TableroSimulador.Tests/InvariantesYPropiedades220VTests.cs`):** 9 invariantes verificados sobre todo el espacio de estados alcanzable y los `21 × 21 = 441` pares de bornes + 200 secuencias deterministas de fuzzing + barrido 100% glosario argentino. **64/64 tests xUnit en ~45 ms**.
+  - **Verificación Formal Exhaustiva (`TableroSimulador.Tests/InvariantesYPropiedades220VTests.cs`):** 11 bloques de invariantes (incluyendo `Inv-10` sobre las `5! = 120` permutaciones del riel DIN e `Inv-11` sobre plantillas JSON y casos borde) + `21 × 21 = 441` pares de bornes + 200 secuencias deterministas de fuzzing + barrido 100% glosario argentino. **78/78 tests xUnit en ~62 ms**.
 - **Salto Visual 3D, HUD Zero-GC y MR (`UnityIntegration/Editor/GeneradorMallasTablero220V.cs`, `GeneradorTablero220VEditor.cs`, `Presentation/Monofasico220V/`):**
   - Mallas esculpidas `.asset` en `Assets/_Project/GeneratedMeshes/`: cuerpos DIN bipolares con cavidades y tabique aislante `L|N`, palancas ergonómicas biseladas, tornillos ranurados 3D, riel DIN Omega 35 mm con PBR `metal_plate_02` (Poly Haven), gabinete biselado, cables tubulares curvos Bézier con punteras metálicas y **Multímetro Físico 3D** junto al tablero con LCD vivo, perilla selectora rotativa y cables Bézier desde sus jacks `COM` y `VΩ`.
   - Carátulas `1024×1024` sin marcas comerciales con simbología IEC/AEA impresa y vocabulario 100% argentino; hook `CustomGLB` preservado intacto.
