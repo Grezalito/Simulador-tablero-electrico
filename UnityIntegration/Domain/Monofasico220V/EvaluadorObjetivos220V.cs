@@ -37,7 +37,10 @@ namespace TableroSimulador.Domain.Monofasico220V
     /// </summary>
     public static class EvaluadorObjetivos220V
     {
-        public static void InicializarObjetivos(EscenarioMonofasico220V escenario, List<ObjetivoPractica220V> destino)
+        public static void InicializarObjetivos(
+            EscenarioMonofasico220V escenario,
+            List<ObjetivoPractica220V> destino,
+            bool modoObraCompleta1B = false)
         {
             if (destino == null) throw new ArgumentNullException(nameof(destino));
             destino.Clear();
@@ -99,27 +102,60 @@ namespace TableroSimulador.Domain.Monofasico220V
                     break;
 
                 case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
-                    destino.Add(new ObjetivoPractica220V(
-                        "N1B_ArmadoAEA",
-                        "Armar riel DIN según norma AEA 90364",
-                        "Colocá ITM General C25 en POS 1, Disyuntor en POS 2 y C1/C2/C3 en POS 3 a 5; luego presioná Verificar Armado.",
-                        "✓ Armado normativo AEA 90364 aprobado: el tablero quedó cableado y habilitado para energizar.",
-                        true));
-                    destino.Add(new ObjetivoPractica220V(
-                        "N1B_EnergizarTablero",
-                        "Energizar ITM General, Disyuntor y C1/C2/C3",
-                        "Subí ITM General C25, Disyuntor Diferencial y las 3 térmicas terminales dejando 220 V en las cargas.",
-                        "✓ Tablero energizado: los 3 circuitos terminales (IUG, TUG y TUE) reciben 220 V estables."));
-                    destino.Add(new ObjetivoPractica220V(
-                        "N1B_ProbarBotonTest",
-                        "Probar botón azul Test (T) del Disyuntor",
-                        "Con 220 V en entrada del Disyuntor, presioná el botón Test (T) para verificar el disparo diferencial.",
-                        "✓ Botón Test (T) verificado: el Disyuntor Diferencial disparó correctamente con 220 V."));
-                    destino.Add(new ObjetivoPractica220V(
-                        "N1B_RestablecerYDictamen",
-                        "Restablecer servicio y emitir dictamen",
-                        "Restablecé el Disyuntor dejando los 3 circuitos con 220 V y emití tu dictamen técnico.",
-                        "✓ Armado normativo y puesta en servicio certificados con éxito."));
+                    if (modoObraCompleta1B)
+                    {
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_Obra_Etapa1Din",
+                            "Etapa 1: Elegir calibres y armar riel DIN",
+                            "Seleccioná calibres (C25, C10, C16, C20), montá POS 1..POS 5 según AEA 90364 y confirmá montaje.",
+                            "✓ Etapa 1 completada: calibres y disposición en riel DIN aprobados. Pasás a Etapa 2 (Cableado).",
+                            true));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_Obra_Etapa2Cableado",
+                            "Etapa 2: Cablear color IRAM y sección AEA",
+                            "Cableá cabecera 4,0 mm², distribución C1/C2/C3 desde el Disyuntor y bajadas PAT Verde-Amarillo (>= 2,5 mm²).",
+                            "✓ Etapa 2 completada: cableado normativo AEA 90364 / IRAM 2183 aprobado sin cortocircuitos ni bypass.",
+                            true));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_Obra_Energizar",
+                            "Etapa 3: Energizar llaves sin cortocircuitos",
+                            "Subí ITM General C25, Disyuntor Diferencial y térmicas C1, C2 y C3 comprobando 220 V estables.",
+                            "✓ Tablero de obra energizado: los 3 circuitos terminales (IUG, TUG y TUE) operan con 220 V."));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_Obra_BotonTest",
+                            "Probar botón azul Test (T) del Disyuntor",
+                            "Con 220 V en entrada del Disyuntor, presioná Test (T) para validar el disparo diferencial.",
+                            "✓ Botón Test (T) verificado: el Disyuntor Diferencial disparó correctamente con 220 V."));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_Obra_RestablecerYDictamen",
+                            "Restablecer servicio y exportar Radiografía",
+                            "Restablecé el Disyuntor dejando los 3 circuitos en servicio y emití tu dictamen técnico.",
+                            "✓ Obra completa 1B certificada con Radiografía JSON AI-Ready exportada."));
+                    }
+                    else
+                    {
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_ArmadoAEA",
+                            "Armar riel DIN según norma AEA 90364",
+                            "Colocá ITM General C25 en POS 1, Disyuntor en POS 2 y C1/C2/C3 en POS 3 a 5; luego presioná Verificar Armado.",
+                            "✓ Armado normativo AEA 90364 aprobado: el tablero quedó cableado y habilitado para energizar.",
+                            true));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_EnergizarTablero",
+                            "Energizar ITM General, Disyuntor y C1/C2/C3",
+                            "Subí ITM General C25, Disyuntor Diferencial y las 3 térmicas terminales dejando 220 V en las cargas.",
+                            "✓ Tablero energizado: los 3 circuitos terminales (IUG, TUG y TUE) reciben 220 V estables."));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_ProbarBotonTest",
+                            "Probar botón azul Test (T) del Disyuntor",
+                            "Con 220 V en entrada del Disyuntor, presioná el botón Test (T) para verificar el disparo diferencial.",
+                            "✓ Botón Test (T) verificado: el Disyuntor Diferencial disparó correctamente con 220 V."));
+                        destino.Add(new ObjetivoPractica220V(
+                            "N1B_RestablecerYDictamen",
+                            "Restablecer servicio y emitir dictamen",
+                            "Restablecé el Disyuntor dejando los 3 circuitos con 220 V y emití tu dictamen técnico.",
+                            "✓ Armado normativo y puesta en servicio certificados con éxito."));
+                    }
                     break;
 
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
@@ -259,6 +295,34 @@ namespace TableroSimulador.Domain.Monofasico220V
                         "Emití el dictamen 'Térmica C1 dañada reemplazada con corte y verificación segura'.",
                         "✓ Orden de trabajo cerrada con intervención segura certificada."));
                     break;
+
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    destino.Add(new ObjetivoPractica220V(
+                        "N7_MedirSobrecargaC2",
+                        "Medir sobrecarga > 16 A en C2 con Pinza A~",
+                        "Activá [4] Pinza (A~) y abrazá la salida de Fase de C2 Tomas detectando corriente > 16 A.",
+                        "✓ Sobrecarga medida con Pinza Amperométrica: C2 Tomas supera su calibre nominal C16 (16 A)."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N7_ComprobarDisparoTermicoC2",
+                        "Comprobar disparo térmico de Térmica C2",
+                        "Observá cómo dispara únicamente Térmica C2 por calentamiento progresivo manteniendo el Disyuntor arriba.",
+                        "✓ Disparo térmico comprobado: saltó solo Térmica C2 tras el tiempo térmico mientras el Disyuntor sigue ON."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N7_ReducirCargaC2",
+                        "Reducir consumo en C2 a <= 16 A ([C])",
+                        "Abrí Panel de Cargas [C] y apagá Caloventor u Horno Eléctrico para bajar la demanda de C2 por debajo de 16 A.",
+                        "✓ Demanda controlada en C2 Tomas: el consumo conectado quedó dentro de la zona segura (<= 16 A)."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N7_RestablecerYConfirmarPinza",
+                        "Restablecer C2 y confirmar <= 16 A con Pinza",
+                        "Subí Térmica C2 dejando los 3 circuitos con 220 V y medí C2 con [4] Pinza (A~) en zona segura.",
+                        "✓ Servicio estable confirmado con Pinza Amperométrica: C2 opera <= 16 A con los 3 circuitos energizados."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N7_EmitirDictamen",
+                        "Emitir dictamen: Sobrecarga térmica en C2",
+                        "Seleccioná 'Sobrecarga térmica en C2 por exceso de consumo (> 16 A)' en Emitir Dictamen.",
+                        "✓ Dictamen de sobrecarga térmica en C2 emitido correctamente."));
+                    break;
             }
         }
 
@@ -316,16 +380,29 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case "N1_ContinuidadSegura":
                     return motor.MidioContinuidadConTableroEnCeroVolts;
 
-                // Nivel 1B (Armado Normativo DIN)
+                // Nivel 1B (Armado Normativo DIN + Obra Completa 3 Etapas)
                 case "N1B_ArmadoAEA":
+                case "N1B_Obra_Etapa1Din":
                     return motor.ArmadoDinValidado;
+                case "N1B_Obra_Etapa2Cableado":
+                    return motor.ArmadoDinValidado && motor.CableadoObraValidado;
                 case "N1B_EnergizarTablero":
                     return motor.ArmadoDinValidado
                         && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa;
+                case "N1B_Obra_Energizar":
+                    return motor.ArmadoDinValidado && motor.CableadoObraValidado
+                        && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa;
                 case "N1B_ProbarBotonTest":
                     return motor.ArmadoDinValidado && motor.ProboBotonTestDiferencial;
+                case "N1B_Obra_BotonTest":
+                    return motor.ArmadoDinValidado && motor.CableadoObraValidado && motor.ProboBotonTestDiferencial;
                 case "N1B_RestablecerYDictamen":
                     return motor.ArmadoDinValidado
+                        && motor.ProboBotonTestDiferencial
+                        && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa
+                        && motor.EmitioDictamenCorrecto;
+                case "N1B_Obra_RestablecerYDictamen":
+                    return motor.ArmadoDinValidado && motor.CableadoObraValidado
                         && motor.ProboBotonTestDiferencial
                         && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa
                         && motor.EmitioDictamenCorrecto;
@@ -390,6 +467,19 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case "N6_Restablecer3Circuitos":
                     return motor.FallaReparada && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa;
                 case "N6_EmitirDictamen":
+                    return motor.EmitioDictamenCorrecto;
+
+                // Nivel 7 (Sobrecarga Térmica y Pinza Amperométrica)
+                case "N7_MedirSobrecargaC2":
+                    return motor.MidioSobrecargaC2ConPinza;
+                case "N7_ComprobarDisparoTermicoC2":
+                    return motor.ObservoDisparoTermicoC2;
+                case "N7_ReducirCargaC2":
+                    return motor.RedujoCargaC2ZonaSegura;
+                case "N7_RestablecerYConfirmarPinza":
+                    return motor.VerificoC2EstableConPinza
+                        && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa;
+                case "N7_EmitirDictamen":
                     return motor.EmitioDictamenCorrecto;
 
                 default:

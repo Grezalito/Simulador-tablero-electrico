@@ -52,6 +52,15 @@ namespace TableroSimulador.Domain.Monofasico220V
         public string? NombreEscenarioPersonalizado { get; set; }
         public bool ArmadoDinValidado { get; set; } = true;
         public int IntentosArmadoDinInvalidos { get; set; }
+        public bool ModoObraCompleta1BActivo { get; set; }
+        public bool CableadoObraValidado { get; set; } = true;
+        public int IntentosCableadoInvalidos { get; set; }
+        public int CortocircuitosPorCableado { get; set; }
+        public bool MidioSobrecargaC2ConPinza { get; set; }
+        public bool ObservoDisparoTermicoC2 { get; set; }
+        public bool RedujoCargaC2ZonaSegura { get; set; }
+        public bool VerificoC2EstableConPinza { get; set; }
+        public bool SobrecargaActivaC2 { get; set; }
         public IReadOnlyList<RegistroInfraccion> Infracciones { get; set; } = new List<RegistroInfraccion>();
         public IReadOnlyList<EventoTelemetria> LineaDeTiempo { get; set; } = new List<EventoTelemetria>();
     }
@@ -82,6 +91,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return DictamenTecnico220V.NeutroCortadoEnSalidaC2Tomas;
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return DictamenTecnico220V.TermicaC1DanadaReemplazadaConCorteSeguro;
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return DictamenTecnico220V.SobrecargaTermicaEnC2ExcesoConsumo;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(escenario));
             }
@@ -234,6 +245,31 @@ namespace TableroSimulador.Domain.Monofasico220V
                         hallazgos.Add("✕ Registraste " + ctx.IntentosArmadoDinInvalidos + " intento(s) de armado fuera de norma AEA 90364 antes de corregir.");
                     }
 
+                    if (ctx.ModoObraCompleta1BActivo)
+                    {
+                        if (!ctx.CableadoObraValidado)
+                        {
+                            criterio -= 35.0;
+                            seguridad -= 25.0;
+                            hallazgos.Add("✕ No aprobaste el cableado normativo AEA 90364 / IRAM 2183 en Etapa 2 antes de cerrar.");
+                        }
+                        else
+                        {
+                            hallazgos.Add("✓ Cableado interactivo AEA 90364 / IRAM 2183 aprobado sin cortocircuitos ni bypass diferencial.");
+                        }
+
+                        if (ctx.CortocircuitosPorCableado > 0)
+                        {
+                            seguridad -= Math.Min(30.0, 15.0 * ctx.CortocircuitosPorCableado);
+                            hallazgos.Add("✕ Registraste " + ctx.CortocircuitosPorCableado + " cortocircuito(s) físico(s) por cableado antes de corregir.");
+                        }
+                        else if (ctx.IntentosCableadoInvalidos > 0)
+                        {
+                            criterio -= Math.Min(20.0, 6.0 * ctx.IntentosCableadoInvalidos);
+                            hallazgos.Add("✕ Registraste " + ctx.IntentosCableadoInvalidos + " observación(es) normativa(s) de cableado antes de aprobar.");
+                        }
+                    }
+
                     if (!ctx.ProboBotonTestDiferencial)
                     {
                         criterio -= 25.0;
@@ -346,6 +382,48 @@ namespace TableroSimulador.Domain.Monofasico220V
                         hallazgos.Add("✕ La Térmica C1 dañada no fue reemplazada antes de cerrar la orden.");
                     }
                 }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica)
+                {
+                    if (!ctx.MidioSobrecargaC2ConPinza)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Faltó medir la sobrecarga (> 16 A) en C2 Tomas usando la Pinza Amperométrica (A~).");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Mediste con Pinza Amperométrica la sobrecarga real (> 16 A) en C2 Tomas.");
+                    }
+
+                    if (!ctx.ObservoDisparoTermicoC2)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ Faltó comprobar el disparo térmico progresivo de Térmica C2 manteniendo el Disyuntor arriba.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste el disparo térmico progresivo selectivo de Térmica C2 sin caída del Disyuntor.");
+                    }
+
+                    if (!ctx.RedujoCargaC2ZonaSegura)
+                    {
+                        criterio -= 25.0;
+                        hallazgos.Add("✕ No redujiste la demanda de artefactos en C2 Tomas por debajo de 16 A.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Redujiste la carga conectada en C2 Tomas dentro de la zona segura (<= 16 A).");
+                    }
+
+                    if (!ctx.VerificoC2EstableConPinza)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ Faltó confirmar con la Pinza Amperométrica que C2 quedó estable en <= 16 A tras restablecer.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Confirmaste con Pinza Amperométrica corriente estable <= 16 A con los 3 circuitos en servicio.");
+                    }
+                }
 
                 if (!servicioCorrecto)
                 {
@@ -401,6 +479,11 @@ namespace TableroSimulador.Domain.Monofasico220V
                 {
                     if (!ctx.DiagnosticoC1ConTester) instrumental -= 30.0;
                     if (!ctx.VerificoCeroVoltsAntesDeReemplazar) instrumental -= 25.0;
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica)
+                {
+                    if (!ctx.MidioSobrecargaC2ConPinza) instrumental -= 35.0;
+                    if (!ctx.VerificoC2EstableConPinza) instrumental -= 35.0;
                 }
 
                 // 4. Eficiencia Operativa (0..100)
@@ -512,6 +595,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
                 case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
                     return ctx.ArmadoDinValidado
+                        && (!ctx.ModoObraCompleta1BActivo || ctx.CableadoObraValidado)
                         && ctx.CargaC1Activa
                         && ctx.CargaC2Activa
                         && ctx.CargaC3Activa;
@@ -538,6 +622,12 @@ namespace TableroSimulador.Domain.Monofasico220V
                         && ctx.CargaC1Activa
                         && ctx.CargaC2Activa
                         && ctx.CargaC3Activa;
+
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return ctx.CargaC1Activa
+                        && ctx.CargaC2Activa
+                        && ctx.CargaC3Activa
+                        && !ctx.SobrecargaActivaC2;
 
                 default:
                     return false;

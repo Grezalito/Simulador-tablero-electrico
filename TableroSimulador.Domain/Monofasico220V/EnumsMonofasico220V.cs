@@ -88,11 +88,14 @@ namespace TableroSimulador.Domain.Monofasico220V
         CortocircuitoC3 = 3,
 
         /// <summary>Conductor Neutro cortado/abierto en salida de Térmica C2 Tomas (TUG C16).</summary>
-        NeutroCortadoC2 = 4
+        NeutroCortadoC2 = 4,
+
+        /// <summary>Sobrecarga térmica sostenida en circuito C2 Tomas (&gt; 16 A) sin cortocircuito ni fuga a tierra.</summary>
+        SobrecargaTermicaC2 = 5
     }
 
     /// <summary>
-    /// Los 8 niveles progresivos del Módulo 1 (Nivel 0, Nivel 1, Nivel 1B Armado DIN y Niveles 2 al 6).
+    /// Los 9 niveles progresivos del Módulo 1 (Nivel 0, Nivel 1, Nivel 1B Obra Completa y Niveles 2 al 7).
     /// </summary>
     public enum EscenarioMonofasico220V
     {
@@ -117,8 +120,11 @@ namespace TableroSimulador.Domain.Monofasico220V
         /// <summary>Nivel 5: Neutro cortado/abierto en salida de C2 Tomas (Fase viva 220 V~ respecto a PAT).</summary>
         Practica5_NeutroCortadoC2 = 6,
 
-        /// <summary>Nivel 1B: Armado normativo en riel DIN Omega 35 mm según AEA 90364 + energización y prueba Test (T).</summary>
-        Nivel1B_ArmadoTableroDIN = 7
+        /// <summary>Nivel 1B: Desafío de Obra Completa en 3 Etapas (Calibres DIN + Cableado IRAM/AEA + Puesta en marcha).</summary>
+        Nivel1B_ArmadoTableroDIN = 7,
+
+        /// <summary>Nivel 7: Sobrecarga térmica en C2 Tomas (&gt; 16 A) vs. Cortocircuito, Pinza Amperométrica y gestión de cargas.</summary>
+        Nivel7_SobrecargaYPinzaAmperometrica = 8
     }
 
     /// <summary>
@@ -142,7 +148,8 @@ namespace TableroSimulador.Domain.Monofasico220V
         DiferencialDefectuosoRequiereReemplazo = 3,
         CortocircuitoAisladoEnC3Taller = 4,
         NeutroCortadoEnSalidaC2Tomas = 5,
-        SobrecargaEnCircuitoC3Taller = 6
+        SobrecargaEnCircuitoC3Taller = 6,
+        SobrecargaTermicaEnC2ExcesoConsumo = 7
     }
 
     /// <summary>
@@ -156,7 +163,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         ReemplazoModuloSanoCambiapiezas = 4,
         DictamenIncorrecto = 5,
         CircuitoSanoSinServicioAlCierre = 6,
-        CircuitoEnFallaConectadoAlCierre = 7
+        CircuitoEnFallaConectadoAlCierre = 7,
+        CortocircuitoPorCableadoObra = 8,
+        BypassProteccionDiferencial = 9,
+        CoordinacionTermicaInvalidaConductor = 10
     }
 
     /// <summary>
@@ -182,6 +192,123 @@ namespace TableroSimulador.Domain.Monofasico220V
         IntervencionBloqueadaNivelExploracion = 15,
         ArmadoDinInvalido = 16,
         ArmadoDinAprobado = 17,
-        TableroSinArmarBloqueado = 18
+        TableroSinArmarBloqueado = 18,
+        DisparoPorSobrecargaTermica = 19,
+        CortocircuitoPorCableado = 20,
+        CableadoObraInvalido = 21,
+        CableadoObraAprobado = 22,
+        MedicionPinzaAmperometrica = 23
+    }
+
+    /// <summary>
+    /// Etapas progresivas del Desafío de Obra Completo (Nivel 1B).
+    /// </summary>
+    public enum EtapaObra1B
+    {
+        Etapa1_SeleccionYMontajeDin = 0,
+        Etapa2_CableadoPuntoAPunto = 1,
+        Etapa3_PuestaEnMarcha = 2
+    }
+
+    /// <summary>
+    /// Calibres nominales (In en Amperes) seleccionables para protecciones termomagnéticas en obra.
+    /// </summary>
+    public enum CalibreTermica220V
+    {
+        C10 = 10,
+        C16 = 16,
+        C20 = 20,
+        C25 = 25
+    }
+
+    /// <summary>
+    /// Código de colores reglamentario para conductores monofásicos según IRAM 2183 / AEA 90364.
+    /// </summary>
+    public enum ColorConductorIRAM
+    {
+        MarronFase = 0,
+        CelesteNeutro = 1,
+        VerdeAmarilloPAT = 2
+    }
+
+    /// <summary>
+    /// Secciones normalizadas de conductores de cobre unipolares en tableros domiciliarios (AEA 90364-7-770).
+    /// </summary>
+    public enum SeccionConductorMm2
+    {
+        Seccion1_5 = 0,
+        Seccion2_5 = 1,
+        Seccion4_0 = 2
+    }
+
+    /// <summary>
+    /// Severidad técnica de un hallazgo en la auditoría normativa AEA 90364 / IRAM 2183 del cableado.
+    /// </summary>
+    public enum SeveridadHallazgoAEA
+    {
+        Observacion = 0,
+        ErrorNormativo = 1,
+        CriticoSeguridad = 2
+    }
+
+    /// <summary>
+    /// Código estructurado de hallazgo de cableado y dimensionado en Obra 1B.
+    /// </summary>
+    public enum CodigoHallazgoCableadoAEA
+    {
+        CortocircuitoPorCableado = 1,
+        BypassDiferencial = 2,
+        CoordinacionTermicaInvalida = 3,
+        ColorIramIncorrecto = 4,
+        FaltaPuestaATierra = 5,
+        CircuitoSinAlimentar = 6,
+        CalibreProteccionInadecuado = 7
+    }
+
+    /// <summary>
+    /// Puntos físicos de conexión en Etapa 2 de cableado interactivo (0..20 equivalen 1:1 a BorneMonofasicoId + 3 bajadas PAT).
+    /// </summary>
+    public enum PuntoConexionObra220V
+    {
+        ItmGeneral_EntradaL = 0,
+        ItmGeneral_EntradaN = 1,
+        ItmGeneral_SalidaL = 2,
+        ItmGeneral_SalidaN = 3,
+
+        Disyuntor_EntradaL = 4,
+        Disyuntor_EntradaN = 5,
+        Disyuntor_SalidaL = 6,
+        Disyuntor_SalidaN = 7,
+
+        TermicaC1_EntradaL = 8,
+        TermicaC1_EntradaN = 9,
+        TermicaC1_SalidaL = 10,
+        TermicaC1_SalidaN = 11,
+
+        TermicaC2_EntradaL = 12,
+        TermicaC2_EntradaN = 13,
+        TermicaC2_SalidaL = 14,
+        TermicaC2_SalidaN = 15,
+
+        TermicaC3_EntradaL = 16,
+        TermicaC3_EntradaN = 17,
+        TermicaC3_SalidaL = 18,
+        TermicaC3_SalidaN = 19,
+
+        BorneraPAT = 20,
+        SalidaPAT_C1 = 21,
+        SalidaPAT_C2 = 22,
+        SalidaPAT_C3 = 23
+    }
+
+    /// <summary>
+    /// Tramos de conductor de Fase (L) abrazables con la Pinza Amperométrica (A~).
+    /// </summary>
+    public enum PuntoPinza220V
+    {
+        CabeceraGeneral = 0,
+        CircuitoC1 = 1,
+        CircuitoC2 = 2,
+        CircuitoC3 = 3
     }
 }

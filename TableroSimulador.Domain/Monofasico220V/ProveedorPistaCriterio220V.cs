@@ -46,6 +46,9 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return ObtenerPistaEscenario3(motor);
 
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return ObtenerPistaNivel7Sobrecarga(motor);
+
                 default:
                     return "Inspeccioná tensiones y protecciones del tablero seccional 220 V antes de emitir dictamen.";
             }
@@ -121,6 +124,16 @@ namespace TableroSimulador.Domain.Monofasico220V
                 }
 
                 return "Según AEA 90364, ubicá la ITM General C25 en POS 1 (entrada lado línea), el Disyuntor Diferencial (ID 40A / 30mA) en POS 2 y las térmicas C1, C2 y C3 en POS 3 a 5; luego presioná 'Verificar Armado (AEA 90364)'.";
+            }
+
+            if (motor.ModoObraCompleta1BActivo && !motor.CableadoObraValidado)
+            {
+                if (motor.UltimaValidacionCableado != null && !motor.UltimaValidacionCableado.EsNormativamenteAprobado)
+                {
+                    return "Corregí el cableado según AEA 90364 / IRAM 2183: " + motor.UltimaValidacionCableado.ResumenTecnico;
+                }
+
+                return "Etapa 2 (Cableado): conectá Salida ITM General -> Entrada Disyuntor en 4,0 mm² (Marrón L / Celeste N), Salida Disyuntor -> Entradas C1 (1,5 mm²), C2 (2,5 mm²) y C3 (4,0 mm²), y Bornera PAT -> bajadas PAT C1/C2/C3 en Verde-Amarillo (>= 2,5 mm²).";
             }
 
             if (!motor.ProboBotonTestDiferencial)
@@ -291,6 +304,36 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             return "Térmica C1 reemplazada con corte seguro y los 3 circuitos funcionando a 220 V. Ya podés presionar 'Emitir Dictamen'.";
+        }
+
+        private static string ObtenerPistaNivel7Sobrecarga(MotorTableroMonofasico motor)
+        {
+            if (!motor.MidioSobrecargaC2ConPinza)
+            {
+                return "Activá [4] Pinza (A~) y abrazá la salida de Fase de Térmica C2 Tomas para medir el consumo real (> 16 A) antes de que dispare el bimetal térmico.";
+            }
+
+            if (!motor.ObservoDisparoTermicoC2)
+            {
+                return "A diferencia de un cortocircuito instantáneo, la sobrecarga térmica calienta la Térmica C2 durante unos segundos hasta dispararla (sin hacer caer el Disyuntor). Aguardá el disparo térmico observando la barra térmica en la Pinza.";
+            }
+
+            if (!motor.RedujoCargaC2ZonaSegura)
+            {
+                return "Abrí el Panel de Cargas [C] y apagá el Caloventor (9,0 A) o el Horno Eléctrico (10,5 A) para bajar la corriente total de C2 Tomas a <= 16 A.";
+            }
+
+            if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
+            {
+                return "Con la demanda de C2 Tomas por debajo de 16 A, pasá a [1] Mano y subí Térmica C2 dejando los 3 circuitos (C1, C2 y C3) con servicio de 220 V.";
+            }
+
+            if (!motor.VerificoC2EstableConPinza)
+            {
+                return "Confirmá ahora con [4] Pinza (A~) sobre la salida de C2 Tomas que la corriente quedó estable en zona segura (<= 16 A).";
+            }
+
+            return "Sobrecarga térmica diagnosticada con Pinza Amperométrica y consumo estabilizado en <= 16 A. Emití el dictamen 'Sobrecarga térmica en C2 por exceso de consumo (> 16 A)'.";
         }
     }
 }

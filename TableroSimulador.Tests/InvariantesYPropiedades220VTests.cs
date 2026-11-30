@@ -809,11 +809,12 @@ namespace TableroSimulador.Tests
         [Fact]
         public void Inv10D_EscaleraCurricular_Tiene8NivelesOficialesConNivel1BDespuesDeNivel1()
         {
-            Assert.Equal(8, CatalogoTextosMonofasico220V.NivelesProgresivos.Length);
+            Assert.Equal(9, CatalogoTextosMonofasico220V.NivelesProgresivos.Length);
             Assert.Equal(EscenarioMonofasico220V.Nivel0_ExploracionYFlujo, CatalogoTextosMonofasico220V.NivelesProgresivos[0]);
             Assert.Equal(EscenarioMonofasico220V.Nivel1_EscuelaMultimetro, CatalogoTextosMonofasico220V.NivelesProgresivos[1]);
             Assert.Equal(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, CatalogoTextosMonofasico220V.NivelesProgresivos[2]);
             Assert.Equal(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones, CatalogoTextosMonofasico220V.NivelesProgresivos[3]);
+            Assert.Equal(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, CatalogoTextosMonofasico220V.NivelesProgresivos[8]);
 
             Assert.Equal(
                 EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN,
@@ -821,6 +822,9 @@ namespace TableroSimulador.Tests
             Assert.Equal(
                 EscenarioMonofasico220V.Practica1_InspeccionYProtecciones,
                 CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN));
+            Assert.Equal(
+                EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica,
+                CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(EscenarioMonofasico220V.Practica3_TermicaC1Danada));
         }
 
         [Fact]
@@ -1230,6 +1234,534 @@ namespace TableroSimulador.Tests
             ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.FugaATierraAisladaEnC2Tomas);
             Assert.True(eval.EsAprobado);
             Assert.Equal(100, eval.PuntajeFinal);
+        }
+
+        // INV-12: Conservación de Corriente de Kirchhoff (2^5 llaves × 2^7 cargas = 4096 combinaciones)
+        [Fact]
+        public void Inv12_ConservacionCorrienteKirchhoff_TodasCombinacionesLlavesYCargas()
+        {
+            EvaluadorElectrico220V evalElec = new EvaluadorElectrico220V();
+            EvaluadorCorrienteYSobrecarga220V motorCorr = new EvaluadorCorrienteYSobrecarga220V();
+            Dictionary<ModuloTablero220V, EstadoLlave220V> llaves = new Dictionary<ModuloTablero220V, EstadoLlave220V>();
+
+            for (int maskLlaves = 0; maskLlaves < 32; maskLlaves++)
+            {
+                llaves[ModuloTablero220V.PiaGeneral] = (maskLlaves & 1) != 0 ? EstadoLlave220V.Arriba : EstadoLlave220V.Abajo;
+                llaves[ModuloTablero220V.Diferencial] = (maskLlaves & 2) != 0 ? EstadoLlave220V.Arriba : EstadoLlave220V.Abajo;
+                llaves[ModuloTablero220V.PiaC1Iluminacion] = (maskLlaves & 4) != 0 ? EstadoLlave220V.Arriba : EstadoLlave220V.Abajo;
+                llaves[ModuloTablero220V.PiaC2Tomas] = (maskLlaves & 8) != 0 ? EstadoLlave220V.Arriba : EstadoLlave220V.Abajo;
+                llaves[ModuloTablero220V.PiaC3Taller] = (maskLlaves & 16) != 0 ? EstadoLlave220V.Arriba : EstadoLlave220V.Abajo;
+
+                evalElec.Evaluar(llaves, TipoFalla220V.Ninguna, false);
+
+                for (int maskCargas = 0; maskCargas < 128; maskCargas++)
+                {
+                    for (int a = 0; a < CatalogoCargas220V.TotalArtefactos; a++)
+                    {
+                        motorCorr.EstablecerArtefacto(a, (maskCargas & (1 << a)) != 0);
+                    }
+
+                    motorCorr.RecalcularCorrientes(evalElec);
+
+                    double iGen = motorCorr.CorrienteGeneralAmperes;
+                    double iDiff = motorCorr.CorrienteDisyuntorAmperes;
+                    double iC1 = motorCorr.CorrienteC1Amperes;
+                    double iC2 = motorCorr.CorrienteC2Amperes;
+                    double iC3 = motorCorr.CorrienteC3Amperes;
+
+                    Assert.True(iGen >= 0.0 && iDiff >= 0.0 && iC1 >= 0.0 && iC2 >= 0.0 && iC3 >= 0.0);
+                    Assert.True(Math.Abs(iGen - iDiff) <= 1e-4);
+                    Assert.True(Math.Abs(iGen - (iC1 + iC2 + iC3)) <= 1e-4);
+
+                    if (!evalElec.CargaC1Activa) Assert.Equal(0.0, iC1);
+                    if (!evalElec.CargaC2Activa) Assert.Equal(0.0, iC2);
+                    if (!evalElec.CargaC3Activa) Assert.Equal(0.0, iC3);
+                }
+            }
+        }
+
+        [Fact]
+        public void Inv12B_CorrienteConNeutroCortadoC2_EsEstrictamenteCeroAmperes()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica5_NeutroCortadoC2, modoOverride: ModoSimulacion.Guiado);
+
+            // Encender todos los artefactos de C2: con neutro cortado, I_C2 debe ser estrictamente 0 A
+            motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2Heladera, true);
+            motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2HornoElectrico, true);
+            motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2Caloventor, true);
+
+            Assert.False(motor.CargaC2Activa);
+            Assert.Equal(0.0, motor.CorrienteC2Amperes);
+            Assert.True(Math.Abs(motor.CorrienteGeneralAmperes - (motor.CorrienteC1Amperes + motor.CorrienteC3Amperes)) <= 1e-4);
+            Assert.Equal(0.0, motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2).CorrienteAmperes);
+        }
+
+        // INV-13: Separación física Sobrecarga Térmica vs. Cortocircuito vs. Fuga a Tierra
+        [Fact]
+        public void Inv13_SeparacionFisicaSobrecargaTermicaVsCortocircuitoVsFuga()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+
+            // A) Sobrecarga térmica en Nivel 7 (22,0 A en C16): NO dispara en t = 0, sube monótonamente y dispara solo C2
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, modoOverride: ModoSimulacion.Guiado);
+            Assert.Equal(22.0, motor.CorrienteC2Amperes, 4);
+            Assert.False(motor.AvanzarTiempo(0f));
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC2Tomas));
+            Assert.Equal(0.0, motor.ObtenerEstadoTermicoCircuito(ModuloTablero220V.PiaC2Tomas).CargaTermica);
+
+            double anterior = 0.0;
+            bool disparoTermico = false;
+            double tiempoAcumulado = 0.0;
+
+            for (int paso = 0; paso < 40 && !disparoTermico; paso++)
+            {
+                tiempoAcumulado += 0.5;
+                disparoTermico = motor.AvanzarTiempo(0.5f);
+                double actual = motor.ObtenerEstadoTermicoCircuito(ModuloTablero220V.PiaC2Tomas).CargaTermica;
+                Assert.True(actual > anterior, "CargaTermica debe crecer estrictamente monótona bajo sobrecarga.");
+                anterior = actual;
+            }
+
+            Assert.True(disparoTermico);
+            Assert.True(tiempoAcumulado > 0.0);
+            Assert.Equal(1.0, anterior, 4);
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC2Tomas));
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral));
+            Assert.Equal(RazonDiagnostico220V.DisparoPorSobrecargaTermica, motor.UltimaRazonDiagnostico);
+            Assert.Equal(0.0, motor.CorrienteC2Amperes);
+
+            // B) Cortocircuito C3: disparo magnético instantáneo en t = 0 (Disyuntor sigue Arriba)
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica4_CortocircuitoC3, modoOverride: ModoSimulacion.Guiado);
+            Assert.True(motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba));
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC3Taller));
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+            Assert.Equal(RazonDiagnostico220V.DisparoPorCortocircuito, motor.UltimaRazonDiagnostico);
+
+            // C) Fuga a Tierra C2: disparo instantáneo del Disyuntor Diferencial en t = 0
+            motor.IniciarSesion(EscenarioMonofasico220V.Practica2_FugaTierraC2, modoOverride: ModoSimulacion.Guiado);
+            Assert.True(motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba));
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+            Assert.Equal(RazonDiagnostico220V.DisparoPorFugaTierra, motor.UltimaRazonDiagnostico);
+        }
+
+        [Fact]
+        public void Inv13B_SobrecargaTermica_EnfriamientoMonotonoYRestablecimientoSinDisparo()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, modoOverride: ModoSimulacion.Guiado);
+
+            // Calentar hasta disparar
+            Assert.True(motor.AvanzarTiempo(8.5f));
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC2Tomas));
+
+            // Bajar carga a 13,0 A (apagar Caloventor 9,0 A) y subir Térmica C2
+            motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2Caloventor, false);
+            Assert.False(motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba));
+            Assert.Equal(13.0, motor.CorrienteC2Amperes, 4);
+
+            double previa = motor.ObtenerEstadoTermicoCircuito(ModuloTablero220V.PiaC2Tomas).CargaTermica;
+            Assert.True(previa > 0.0);
+
+            for (int i = 0; i < 10; i++)
+            {
+                Assert.False(motor.AvanzarTiempo(0.8f));
+                double actual = motor.ObtenerEstadoTermicoCircuito(ModuloTablero220V.PiaC2Tomas).CargaTermica;
+                Assert.True(actual <= previa);
+                if (previa > 0.0) Assert.True(actual < previa);
+                previa = actual;
+            }
+
+            Assert.Equal(0.0, previa, 4);
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC2Tomas));
+        }
+
+        [Fact]
+        public void Inv13C_Nivel7_FlujoCompleto5HitosAprobacion100YGlosarioArgentino()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            int hitos = 0;
+            motor.OnObjetivoCompletado += delegate { hitos++; };
+
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, modoOverride: ModoSimulacion.Guiado);
+
+            // 1. Medir sobrecarga en C2 con Pinza A~
+            ResultadoPinzaAmperometrica lectSobrecarga = motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2);
+            Assert.True(lectSobrecarga.EnSobrecarga);
+            Assert.Equal(22.0, lectSobrecarga.CorrienteAmperes, 4);
+            VerificarSinTerminosProhibidos(lectSobrecarga.DescripcionTecnica);
+
+            // 2. Comprobar disparo térmico de C2 (Disyuntor arriba)
+            Assert.True(motor.AvanzarTiempo(8.5f));
+            Assert.True(motor.ObservoDisparoTermicoC2);
+            Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+
+            // 3. Apagar Caloventor en Panel de Cargas (baja a 13,0 A <= 16 A)
+            Assert.True(motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2Caloventor, false));
+            Assert.True(motor.RedujoCargaC2ZonaSegura);
+
+            // 4. Restablecer C2 y confirmar <= 16 A con Pinza A~ con los 3 circuitos activos
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            ResultadoPinzaAmperometrica lectSegura = motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2);
+            Assert.False(lectSegura.EnSobrecarga);
+            Assert.Equal(13.0, lectSegura.CorrienteAmperes, 4);
+            Assert.True(motor.VerificoC2EstableConPinza);
+
+            // 5. Emitir dictamen correcto
+            reloj.Avanzar(40);
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.SobrecargaTermicaEnC2ExcesoConsumo);
+            Assert.Equal(5, hitos);
+            Assert.True(eval.EsAprobado);
+            Assert.Equal(100, eval.PuntajeFinal);
+
+            for (int i = 0; i < eval.HallazgosTecnicos.Count; i++)
+            {
+                VerificarSinTerminosProhibidos(eval.HallazgosTecnicos[i]);
+            }
+        }
+
+        [Fact]
+        public void Inv13D_Nivel7_PistasProgresivasEnGlosarioArgentino()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, modoOverride: ModoSimulacion.Guiado);
+
+            string p1 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("Pinza", p1);
+            VerificarSinTerminosProhibidos(p1);
+
+            motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2);
+            string p2 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("disparo", p2, StringComparison.OrdinalIgnoreCase);
+            VerificarSinTerminosProhibidos(p2);
+
+            motor.AvanzarTiempo(8.5f);
+            string p3 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("Cargas", p3);
+            VerificarSinTerminosProhibidos(p3);
+
+            motor.CambiarEstadoArtefacto(CatalogoCargas220V.IndiceC2Caloventor, false);
+            string p4 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("Térmica C2", p4);
+            VerificarSinTerminosProhibidos(p4);
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2);
+            string p5 = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("dictamen", p5, StringComparison.OrdinalIgnoreCase);
+            VerificarSinTerminosProhibidos(p5);
+        }
+
+        // INV-14: Validador de Cableado AEA 90364 + Radiografía AI-Ready
+        [Fact]
+        public void Inv14_ValidadorCableadoAEA90364_CortocircuitoLNYLPATDisparaProteccion()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarObraCompleta1B(modoOverride: ModoSimulacion.Guiado);
+            ColocarSlotsCanonicosEnMotor(motor);
+            Assert.True(motor.ConfirmarMontajeYPasarACableado().EsValido);
+
+            // Puente directo L-N -> debe detectar CortocircuitoPorCableado y disparar ITM General
+            motor.CompletarCableadoNormativoParaPrueba();
+            Assert.True(motor.AgregarCable(PuntoConexionObra220V.Disyuntor_SalidaL, PuntoConexionObra220V.Disyuntor_SalidaN, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+
+            bool eventoCorto = false;
+            motor.OnCortocircuitoPorCableado += delegate { eventoCorto = true; };
+
+            ResultadoValidacionCableado220V resLN = motor.EnergizarYProbarObra();
+            Assert.False(resLN.EsNormativamenteAprobado);
+            Assert.True(resLN.HayCortocircuito);
+            Assert.True(eventoCorto);
+            Assert.Equal(RazonDiagnostico220V.CortocircuitoPorCableado, motor.UltimaRazonDiagnostico);
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral));
+            Assert.Contains(resLN.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CortocircuitoPorCableado);
+
+            // Quitar el puente L-N y poner puente L-PAT -> también debe detectar CortocircuitoPorCableado
+            Assert.True(motor.QuitarUltimoCable());
+            Assert.True(motor.AgregarCable(PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.BorneraPAT, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+            ResultadoValidacionCableado220V resLPAT = motor.EnergizarYProbarObra();
+            Assert.True(resLPAT.HayCortocircuito);
+            Assert.Contains(resLPAT.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CortocircuitoPorCableado);
+        }
+
+        [Fact]
+        public void Inv14B_ValidadorCableadoAEA90364_BypassDiferencialEnergizaYRegistraCritico()
+        {
+            List<ConexionCable220V> cables = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            // Reemplazar alimentación de C1 para tomar directamente de salida ITM General salteando el Disyuntor
+            cables.RemoveAll(c => c.Destino == PuntoConexionObra220V.TermicaC1_EntradaL);
+            cables.Add(new ConexionCable220V(99, PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.TermicaC1_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+
+            ResultadoValidacionCableado220V res = ValidadorCableadoAEA.Evaluar(cables, EspecificacionObra220V.CrearViviendaGradoMedioAEA());
+            Assert.False(res.EsNormativamenteAprobado);
+            Assert.False(res.HayCortocircuito);
+            Assert.True(res.TieneBypassDiferencial);
+            Assert.True(res.CircuitosEnergizados[0]);
+            Assert.False(res.CircuitosProtegidosPorDiferencial[0]);
+            Assert.Contains(res.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.BypassDiferencial && h.Severidad == SeveridadHallazgoAEA.CriticoSeguridad);
+        }
+
+        [Fact]
+        public void Inv14C_ValidadorCableadoAEA90364_CoordinacionTermicaInvalidaEnC16C20C25YPAT()
+        {
+            EspecificacionObra220V esp = EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+
+            // 1) 1,5 mm² en C16 (C2) -> inválido
+            List<ConexionCable220V> c15EnC16 = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            int idxC2 = c15EnC16.FindIndex(c => c.Destino == PuntoConexionObra220V.TermicaC2_EntradaL);
+            c15EnC16[idxC2] = new ConexionCable220V(50, PuntoConexionObra220V.Disyuntor_SalidaL, PuntoConexionObra220V.TermicaC2_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion1_5);
+            ResultadoValidacionCableado220V r1 = ValidadorCableadoAEA.Evaluar(c15EnC16, esp);
+            Assert.False(r1.EsNormativamenteAprobado);
+            Assert.Contains(r1.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CoordinacionTermicaInvalida);
+
+            // 2) 2,5 mm² en C20 TUE (C3) -> inválido según AEA 90364-7-770
+            List<ConexionCable220V> c25EnC20 = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            int idxC3 = c25EnC20.FindIndex(c => c.Destino == PuntoConexionObra220V.TermicaC3_EntradaL);
+            c25EnC20[idxC3] = new ConexionCable220V(51, PuntoConexionObra220V.Disyuntor_SalidaL, PuntoConexionObra220V.TermicaC3_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion2_5);
+            ResultadoValidacionCableado220V r2 = ValidadorCableadoAEA.Evaluar(c25EnC20, esp);
+            Assert.False(r2.EsNormativamenteAprobado);
+            Assert.Contains(r2.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CoordinacionTermicaInvalida);
+
+            // 3) 2,5 mm² en Cabecera C25 -> inválido (25 A > 21 A)
+            List<ConexionCable220V> c25EnC25 = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            c25EnC25[0] = new ConexionCable220V(52, PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.Disyuntor_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion2_5);
+            ResultadoValidacionCableado220V r3 = ValidadorCableadoAEA.Evaluar(c25EnC25, esp);
+            Assert.False(r3.EsNormativamenteAprobado);
+            Assert.Contains(r3.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CoordinacionTermicaInvalida);
+
+            // 4) 1,5 mm² en PAT -> inválido (AEA exige >= 2,5 mm²)
+            List<ConexionCable220V> c15EnPat = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            c15EnPat[8] = new ConexionCable220V(53, PuntoConexionObra220V.BorneraPAT, PuntoConexionObra220V.SalidaPAT_C1, ColorConductorIRAM.VerdeAmarilloPAT, SeccionConductorMm2.Seccion1_5);
+            ResultadoValidacionCableado220V r4 = ValidadorCableadoAEA.Evaluar(c15EnPat, esp);
+            Assert.False(r4.EsNormativamenteAprobado);
+            Assert.Contains(r4.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CoordinacionTermicaInvalida);
+        }
+
+        [Fact]
+        public void Inv14D_ValidadorCableadoAEA90364_ColoresIRAMInvertidosYFaltaPATYSinAlimentar()
+        {
+            EspecificacionObra220V esp = EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+
+            // Color invertido: Celeste en Fase, Marrón en Neutro, Marrón en PAT
+            List<ConexionCable220V> cablesColor = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            cablesColor[0] = new ConexionCable220V(1, PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.Disyuntor_EntradaL, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0);
+            cablesColor[1] = new ConexionCable220V(2, PuntoConexionObra220V.ItmGeneral_SalidaN, PuntoConexionObra220V.Disyuntor_EntradaN, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0);
+            cablesColor[8] = new ConexionCable220V(9, PuntoConexionObra220V.BorneraPAT, PuntoConexionObra220V.SalidaPAT_C1, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion2_5);
+            ResultadoValidacionCableado220V rColor = ValidadorCableadoAEA.Evaluar(cablesColor, esp);
+            Assert.False(rColor.EsNormativamenteAprobado);
+            int cantColor = 0;
+            for (int i = 0; i < rColor.HallazgosAEA.Count; i++)
+            {
+                if (rColor.HallazgosAEA[i].Codigo == CodigoHallazgoCableadoAEA.ColorIramIncorrecto) cantColor++;
+                VerificarSinTerminosProhibidos(rColor.HallazgosAEA[i].DescripcionTecnica);
+            }
+            Assert.Equal(3, cantColor);
+
+            // Falta PAT en C2 y falta Neutro en C1
+            List<ConexionCable220V> cablesIncomp = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            cablesIncomp.RemoveAll(c => c.Destino == PuntoConexionObra220V.SalidaPAT_C2 || c.Destino == PuntoConexionObra220V.TermicaC1_EntradaN);
+            ResultadoValidacionCableado220V rIncomp = ValidadorCableadoAEA.Evaluar(cablesIncomp, esp);
+            Assert.False(rIncomp.EsNormativamenteAprobado);
+            Assert.False(rIncomp.TienePuestaATierraCompleta);
+            Assert.False(rIncomp.CircuitosEnergizados[0]);
+            Assert.Contains(rIncomp.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.FaltaPuestaATierra);
+            Assert.Contains(rIncomp.HallazgosAEA, h => h.Codigo == CodigoHallazgoCableadoAEA.CircuitoSinAlimentar);
+        }
+
+        [Fact]
+        public void Inv14E_ValidadorCableadoAEA90364_EstrellaYGuirnalda4mm2ApruebanConCeroHallazgos()
+        {
+            EspecificacionObra220V esp = EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+
+            // Estrella canónica
+            ResultadoValidacionCableado220V rEstrella = ValidadorCableadoAEA.Evaluar(ValidadorCableadoAEA.CrearCableadoNormativoCanonico(), esp);
+            Assert.True(rEstrella.EsNormativamenteAprobado);
+            Assert.Empty(rEstrella.HallazgosAEA);
+            Assert.True(rEstrella.TienePuestaATierraCompleta);
+            Assert.True(rEstrella.CircuitosEnergizados[0] && rEstrella.CircuitosEnergizados[1] && rEstrella.CircuitosEnergizados[2]);
+            Assert.True(rEstrella.CircuitosProtegidosPorDiferencial[0] && rEstrella.CircuitosProtegidosPorDiferencial[1] && rEstrella.CircuitosProtegidosPorDiferencial[2]);
+
+            // Guirnalda/puente entre entradas C1 -> C2 -> C3 en 4,0 mm²
+            List<ConexionCable220V> guirnalda = new List<ConexionCable220V>
+            {
+                new ConexionCable220V(1, PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.Disyuntor_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(2, PuntoConexionObra220V.ItmGeneral_SalidaN, PuntoConexionObra220V.Disyuntor_EntradaN, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(3, PuntoConexionObra220V.Disyuntor_SalidaL, PuntoConexionObra220V.TermicaC1_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(4, PuntoConexionObra220V.TermicaC1_EntradaL, PuntoConexionObra220V.TermicaC2_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(5, PuntoConexionObra220V.TermicaC2_EntradaL, PuntoConexionObra220V.TermicaC3_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(6, PuntoConexionObra220V.Disyuntor_SalidaN, PuntoConexionObra220V.TermicaC1_EntradaN, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(7, PuntoConexionObra220V.TermicaC1_EntradaN, PuntoConexionObra220V.TermicaC2_EntradaN, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(8, PuntoConexionObra220V.TermicaC2_EntradaN, PuntoConexionObra220V.TermicaC3_EntradaN, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0),
+                new ConexionCable220V(9, PuntoConexionObra220V.BorneraPAT, PuntoConexionObra220V.SalidaPAT_C1, ColorConductorIRAM.VerdeAmarilloPAT, SeccionConductorMm2.Seccion2_5),
+                new ConexionCable220V(10, PuntoConexionObra220V.BorneraPAT, PuntoConexionObra220V.SalidaPAT_C2, ColorConductorIRAM.VerdeAmarilloPAT, SeccionConductorMm2.Seccion2_5),
+                new ConexionCable220V(11, PuntoConexionObra220V.BorneraPAT, PuntoConexionObra220V.SalidaPAT_C3, ColorConductorIRAM.VerdeAmarilloPAT, SeccionConductorMm2.Seccion2_5)
+            };
+            ResultadoValidacionCableado220V rGuirnalda = ValidadorCableadoAEA.Evaluar(guirnalda, esp);
+            Assert.True(rGuirnalda.EsNormativamenteAprobado);
+            Assert.Empty(rGuirnalda.HallazgosAEA);
+        }
+
+        [Fact]
+        public void Inv14F_Nivel1B_ObraCompleta3Etapas_CalibresCableadoPuestaEnMarcha100()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            int objetivos = 0;
+            motor.OnObjetivoCompletado += delegate { objetivos++; };
+
+            motor.IniciarObraCompleta1B(modoOverride: ModoSimulacion.Guiado);
+            Assert.True(motor.ModoObraCompleta1BActivo);
+            Assert.Equal(EtapaObra1B.Etapa1_SeleccionYMontajeDin, motor.EtapaObra1BActual);
+
+            // Etapa 1: montar módulos y confirmar calibres
+            ColocarSlotsCanonicosEnMotor(motor);
+            Assert.True(motor.ConfirmarMontajeYPasarACableado().EsValido);
+            Assert.Equal(EtapaObra1B.Etapa2_CableadoPuntoAPunto, motor.EtapaObra1BActual);
+
+            // En Etapa 2 las llaves siguen bloqueadas hasta aprobar cableado
+            Assert.False(motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba));
+
+            // Etapa 2: cablear y aprobar
+            motor.CompletarCableadoNormativoParaPrueba();
+            Assert.True(motor.EnergizarYProbarObra().EsNormativamenteAprobado);
+            Assert.Equal(EtapaObra1B.Etapa3_PuestaEnMarcha, motor.EtapaObra1BActual);
+
+            // Etapa 3: energizar, probar Test (T), restablecer y emitir dictamen
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+            Assert.True(motor.PresionarBotonTestDiferencial());
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+
+            reloj.Avanzar(50);
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.TableroSanoYProteccionesVerificadas);
+            Assert.Equal(5, objetivos);
+            Assert.True(eval.EsAprobado);
+            Assert.Equal(100, eval.PuntajeFinal);
+        }
+
+        [Fact]
+        public void Inv14G_Nivel1B_CalibreInadecuadoRechazadoEnEtapa1YCorregibleSinReiniciar()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarObraCompleta1B(modoOverride: ModoSimulacion.Guiado);
+            ColocarSlotsCanonicosEnMotor(motor);
+
+            // Elegir distractor C20 para C1 Iluminación (requiere C10)
+            Assert.True(motor.SeleccionarCalibreModulo(ModuloTablero220V.PiaC1Iluminacion, CalibreTermica220V.C20));
+            ResultadoValidacionArmadoDin err = motor.ConfirmarMontajeYPasarACableado();
+            Assert.False(err.EsValido);
+            Assert.Equal(EtapaObra1B.Etapa1_SeleccionYMontajeDin, motor.EtapaObra1BActual);
+            Assert.Contains("C10", err.ResumenTecnico);
+            VerificarSinTerminosProhibidos(err.ResumenTecnico);
+
+            // Corregir a C10 y aprobar sin reiniciar nivel
+            Assert.True(motor.SeleccionarCalibreModulo(ModuloTablero220V.PiaC1Iluminacion, CalibreTermica220V.C10));
+            ResultadoValidacionArmadoDin ok = motor.ConfirmarMontajeYPasarACableado();
+            Assert.True(ok.EsValido);
+            Assert.Equal(EtapaObra1B.Etapa2_CableadoPuntoAPunto, motor.EtapaObra1BActual);
+        }
+
+        [Fact]
+        public void Inv14H_RadiografiaObra220V_JsonAIReadyValidoYCeroTerminosProhibidosConErroresYAprobada()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarObraCompleta1B(modoOverride: ModoSimulacion.Guiado);
+            ColocarSlotsCanonicosEnMotor(motor);
+            motor.ConfirmarMontajeYPasarACableado();
+
+            // Caso 1: con errores normativos (bypass + color invertido)
+            motor.AgregarCable(PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.TermicaC1_EntradaL, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion1_5);
+            motor.EnergizarYProbarObra();
+
+            string jsonErr = motor.ExportarRadiografiaObraJson(true);
+            VerificarSinTerminosProhibidos(jsonErr);
+            using (JsonDocument docErr = JsonDocument.Parse(jsonErr))
+            {
+                JsonElement root = docErr.RootElement;
+                Assert.Equal("1.0", root.GetProperty("schemaVersion").GetString());
+                Assert.Equal("radiografia-obra-220v-ai-ready", root.GetProperty("tipo").GetString());
+                Assert.True(root.GetProperty("hallazgosAEA").GetArrayLength() > 0);
+                Assert.False(root.GetProperty("resultadoElectrico").GetProperty("esNormativamenteAprobado").GetBoolean());
+            }
+
+            // Caso 2: cableado normativo aprobado
+            motor.CompletarCableadoNormativoParaPrueba();
+            Assert.True(motor.EnergizarYProbarObra().EsNormativamenteAprobado);
+
+            string jsonOk = motor.ExportarRadiografiaObraJson(true);
+            VerificarSinTerminosProhibidos(jsonOk);
+            using (JsonDocument docOk = JsonDocument.Parse(jsonOk))
+            {
+                JsonElement root = docOk.RootElement;
+                Assert.Equal("1.0", root.GetProperty("schemaVersion").GetString());
+                Assert.Equal("radiografia-obra-220v-ai-ready", root.GetProperty("tipo").GetString());
+                Assert.Equal(5, root.GetProperty("slotsMontados").GetArrayLength());
+                Assert.Equal(11, root.GetProperty("cablesTendido").GetArrayLength());
+                Assert.Equal(0, root.GetProperty("hallazgosAEA").GetArrayLength());
+                Assert.True(root.GetProperty("resultadoElectrico").GetProperty("esNormativamenteAprobado").GetBoolean());
+                Assert.True(root.GetProperty("resumenCompetencias").GetProperty("cableadoNormativoAprobado").GetBoolean());
+            }
+        }
+
+        [Fact]
+        public void Inv14I_CableadoObra1B_AgregarQuitarDeshacerYDuplicados()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarObraCompleta1B(modoOverride: ModoSimulacion.Guiado);
+            ColocarSlotsCanonicosEnMotor(motor);
+            motor.ConfirmarMontajeYPasarACableado();
+
+            Assert.False(motor.AgregarCable(PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.ItmGeneral_SalidaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+            Assert.True(motor.AgregarCable(PuntoConexionObra220V.ItmGeneral_SalidaL, PuntoConexionObra220V.Disyuntor_EntradaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+            Assert.False(motor.AgregarCable(PuntoConexionObra220V.Disyuntor_EntradaL, PuntoConexionObra220V.ItmGeneral_SalidaL, ColorConductorIRAM.MarronFase, SeccionConductorMm2.Seccion4_0));
+            Assert.Single(motor.CablesObraActuales);
+
+            Assert.True(motor.AgregarCable(PuntoConexionObra220V.ItmGeneral_SalidaN, PuntoConexionObra220V.Disyuntor_EntradaN, ColorConductorIRAM.CelesteNeutro, SeccionConductorMm2.Seccion4_0));
+            Assert.Equal(2, motor.CablesObraActuales.Count);
+
+            int primerId = motor.CablesObraActuales[0].Id;
+            Assert.True(motor.QuitarUltimoCable());
+            Assert.Single(motor.CablesObraActuales);
+            Assert.True(motor.QuitarCable(primerId));
+            Assert.Empty(motor.CablesObraActuales);
+        }
+
+        [Fact]
+        public void Inv14J_PinzaAmperometrica_PorcentajeCargaSobrecargaYSoltarPinza()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica, modoOverride: ModoSimulacion.Guiado);
+
+            ResultadoPinzaAmperometrica cab = motor.MedirCorrientePinza(PuntoPinza220V.CabeceraGeneral);
+            Assert.Equal(23.8, cab.CorrienteAmperes, 4);
+            Assert.Equal(25.0, cab.CorrienteNominalProteccion, 4);
+            Assert.False(cab.EnSobrecarga);
+
+            ResultadoPinzaAmperometrica c2 = motor.MedirCorrientePinza(PuntoPinza220V.CircuitoC2);
+            Assert.Equal(22.0, c2.CorrienteAmperes, 4);
+            Assert.True(c2.PorcentajeCarga > 130.0);
+            Assert.True(c2.EnSobrecarga);
+            Assert.Equal("22,0 A~", c2.TextoDisplay);
+            Assert.Equal(PuntoPinza220V.CircuitoC2, motor.PuntoPinzaActual);
+
+            motor.SoltarPinzaAmperometrica();
+            Assert.Null(motor.PuntoPinzaActual);
+            Assert.Null(motor.UltimaMedicionPinza);
+        }
+
+        private static void ColocarSlotsCanonicosEnMotor(MotorTableroMonofasico motor)
+        {
+            motor.ColocarModuloEnSlotDin(0, ModuloTablero220V.PiaGeneral);
+            motor.ColocarModuloEnSlotDin(1, ModuloTablero220V.Diferencial);
+            motor.ColocarModuloEnSlotDin(2, ModuloTablero220V.PiaC1Iluminacion);
+            motor.ColocarModuloEnSlotDin(3, ModuloTablero220V.PiaC2Tomas);
+            motor.ColocarModuloEnSlotDin(4, ModuloTablero220V.PiaC3Taller);
         }
 
         private static void GenerarPermutaciones(ModuloTablero220V[] arr, int indice, List<ModuloTablero220V[]> destino)

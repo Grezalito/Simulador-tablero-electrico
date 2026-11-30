@@ -60,6 +60,11 @@ namespace TableroSimulador.Domain.Monofasico220V
         public bool CargaC1Activa;
         public bool CargaC2Activa;
         public bool CargaC3Activa;
+        public double CorrienteGeneralA;
+        public double CorrienteC1A;
+        public double CorrienteC2A;
+        public double CorrienteC3A;
+        public double CargaTermicaC2;
     }
 
     /// <summary>
@@ -289,7 +294,7 @@ namespace TableroSimulador.Domain.Monofasico220V
         public const string SimuladorIdMonofasico = "tablero-monofasico-220v";
 
         /// <summary>
-        /// Los 8 niveles curriculares ordenados progresivamente desde Nivel 0 hasta Nivel 6 (incluyendo Nivel 1B Armado DIN).
+        /// Los 9 niveles curriculares ordenados progresivamente desde Nivel 0 hasta Nivel 7 (incluyendo Nivel 1B Obra Completa).
         /// </summary>
         public static readonly EscenarioMonofasico220V[] NivelesProgresivos = new EscenarioMonofasico220V[]
         {
@@ -300,11 +305,12 @@ namespace TableroSimulador.Domain.Monofasico220V
             EscenarioMonofasico220V.Practica2_FugaTierraC2,
             EscenarioMonofasico220V.Practica4_CortocircuitoC3,
             EscenarioMonofasico220V.Practica5_NeutroCortadoC2,
-            EscenarioMonofasico220V.Practica3_TermicaC1Danada
+            EscenarioMonofasico220V.Practica3_TermicaC1Danada,
+            EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica
         };
 
         /// <summary>
-        /// Las 6 opciones de dictamen mostradas en el modal de cierre de orden.
+        /// Las 7 opciones de dictamen mostradas en el modal de cierre de orden.
         /// </summary>
         public static readonly DictamenTecnico220V[] DictamenesModal = new DictamenTecnico220V[]
         {
@@ -313,6 +319,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             DictamenTecnico220V.CortocircuitoAisladoEnC3Taller,
             DictamenTecnico220V.NeutroCortadoEnSalidaC2Tomas,
             DictamenTecnico220V.TermicaC1DanadaReemplazadaConCorteSeguro,
+            DictamenTecnico220V.SobrecargaTermicaEnC2ExcesoConsumo,
             DictamenTecnico220V.DiferencialDefectuosoRequiereReemplazo
         };
 
@@ -347,7 +354,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "Nivel 1: Escuela de Multímetro Paso a Paso";
                 case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
-                    return "Nivel 1B: Armado Normativo en Riel DIN (AEA 90364)";
+                    return "Nivel 1B: Obra Completa DIN + Cableado AEA (3 Etapas)";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "Nivel 2: Inspección y Protecciones (Tablero Sano)";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -358,6 +365,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "Nivel 5: Neutro Cortado en C2 Tomas (Falla Peligrosa)";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return "Nivel 6: Falla Oculta en C1 e Intervención Segura";
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return "Nivel 7: Sobrecarga Térmica y Pinza Amperométrica (C2)";
                 default:
                     return escenario.ToString();
             }
@@ -372,7 +381,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "NIVEL 1 · MULTÍMETRO: Medí L–N (220 V~), L–PAT (220 V~), N–PAT (0 V~), bajá ITM General (0 V~) y medí Ω Continuidad segura.";
                 case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
-                    return "NIVEL 1B · ARMADO DIN: Colocá los 5 módulos en el riel DIN según AEA 90364, validá el armado, energizá y probá el botón Test (T).";
+                    return "NIVEL 1B · OBRA COMPLETA: Elegí calibres y armá el riel DIN, cableá con color IRAM y sección AEA 90364, energizá y probá Test (T).";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "NIVEL 2 · INSPECCIÓN: Verificá tensiones L–N, L–PAT y N–PAT, probá el botón Test (T) del Disyuntor, restablecé 3 circuitos y emití dictamen.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -383,6 +392,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "NIVEL 5 · NEUTRO CORTADO: Todas las llaves están arriba pero C2 Tomas no enciende. Medí salida vs. PAT y entrada de C2 para diagnosticar.";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return "NIVEL 6 · FALLA OCULTA C1: Luces C1 está apagada con la llave arriba. Diagnosticá, bajá ITM General, verificá 0 V, reemplazá C1 y restablecé.";
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return "NIVEL 7 · SOBRECARGA C2: Medí corriente en C2 con [4] Pinza (A~), comprobá disparo térmico, reducí cargas <= 16 A ([C]), restablecé y dictaminá.";
                 default:
                     return "ORDEN DE TRABAJO: Inspeccioná el tablero seccional monofásico 220 V y emití dictamen técnico.";
             }
@@ -406,6 +417,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "Neutro cortado/abierto en salida de C2 (Tomas)";
                 case DictamenTecnico220V.SobrecargaEnCircuitoC3Taller:
                     return "Sobrecarga térmica en circuito C3 (Taller)";
+                case DictamenTecnico220V.SobrecargaTermicaEnC2ExcesoConsumo:
+                    return "Sobrecarga térmica en C2 por exceso de consumo (> 16 A)";
                 default:
                     return dictamen.ToString();
             }
@@ -462,7 +475,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "Entrenamiento guiado del multímetro digital: medí 220 V~ en L–N y L–PAT, comprobá 0 V~ en N–PAT, bajá la ITM General C25 para verificar 0 V y medí Continuidad (Ω) sin quemar el fusible.";
                 case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
-                    return "Armado normativo real sobre riel DIN Omega 35 mm: ubicá la ITM General C25 en Posición 1 (entrada lado línea), el Disyuntor Diferencial (ID 40A / 30mA) en Posición 2 y las térmicas terminales C1, C2 y C3 en Posiciones 3 a 5; luego energizá y probá el botón Test (T).";
+                    return "Desafío de obra real en 3 etapas (AEA 90364-7-770): elegí calibres y armá el riel DIN, cableá punto a punto con color IRAM 2183 y sección (1,5 / 2,5 / 4,0 mm²), energizá sin cortocircuitos y exportá la Radiografía JSON AI-Ready.";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "El cliente pide verificar su tablero seccional nuevo: comprobá con el tester que lleguen 220 V entre Fase, Neutro y Bornera PAT / PE, probá el botón azul Test (T) y dejá los 3 circuitos con energía.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -473,6 +486,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "Todas las llaves están arriba y ninguna saltó, pero Tomas C2 no tiene servicio. ¡Cuidado! Usá el tester entre Salida L, Bornera PAT y Entrada N de C2 para descubrir el neutro cortado.";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return "Las luces de C1 no encienden aunque la Térmica C1 está arriba. Comprobá 220 V en entrada y 0 V en salida, bajá la ITM General C25, verificá 0 V con el tester y reemplazá C1 de forma segura.";
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    return "El cliente reclama que la Térmica C2 Tomas (TUG C16) salta a los pocos segundos cuando encienden el horno eléctrico y el caloventor juntos, sin disparar el Disyuntor. Medí con [4] Pinza Amperométrica (A~) y gestioná las cargas [C].";
                 default:
                     return "Inspeccioná el tablero seccional monofásico 220 V y emití tu dictamen técnico.";
             }

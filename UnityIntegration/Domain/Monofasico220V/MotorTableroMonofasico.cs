@@ -17,7 +17,10 @@ namespace TableroSimulador.Domain.Monofasico220V
     {
         private readonly IProveedorTiempo _reloj;
         private readonly EvaluadorElectrico220V _evaluador = new EvaluadorElectrico220V();
+        private readonly EvaluadorCorrienteYSobrecarga220V _motorCorriente = new EvaluadorCorrienteYSobrecarga220V();
         private readonly Dictionary<ModuloTablero220V, EstadoLlave220V> _llaves = new Dictionary<ModuloTablero220V, EstadoLlave220V>();
+        private readonly Dictionary<ModuloTablero220V, CalibreTermica220V> _calibresSeleccionados = new Dictionary<ModuloTablero220V, CalibreTermica220V>();
+        private readonly List<ConexionCable220V> _cablesObra = new List<ConexionCable220V>();
         private readonly HashSet<ModuloTablero220V> _modulosVerificadosCeroVoltsTrasCorte = new HashSet<ModuloTablero220V>();
         private readonly List<RegistroInfraccion> _infracciones = new List<RegistroInfraccion>();
         private readonly List<EventoTelemetria> _lineaDeTiempo = new List<EventoTelemetria>();
@@ -37,6 +40,24 @@ namespace TableroSimulador.Domain.Monofasico220V
         private int _intentosArmadoDinInvalidos;
         private ResultadoValidacionArmadoDin? _ultimaValidacionArmadoDin;
         private PlantillaValidada220V? _plantillaActiva;
+
+        // Estado Obra Completa 1B (3 Etapas + Cableado Real + Radiografía AI-Ready)
+        private EspecificacionObra220V _especificacionObra = EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+        private bool _requiereCableadoInteractivo;
+        private bool _cableadoObraValidado = true;
+        private EtapaObra1B _etapaObra1B = EtapaObra1B.Etapa3_PuestaEnMarcha;
+        private int _siguienteIdCable = 1;
+        private int _intentosCableadoInvalidos;
+        private int _cortocircuitosPorCableado;
+        private ResultadoValidacionCableado220V? _ultimaValidacionCableado;
+
+        // Estado Pinza Amperométrica y Nivel 7 (Sobrecarga Térmica)
+        private PuntoPinza220V? _puntoPinzaActual;
+        private ResultadoPinzaAmperometrica? _ultimaMedicionPinza;
+        private bool _midioSobrecargaC2ConPinza;
+        private bool _observoDisparoTermicoC2;
+        private bool _redujoCargaC2ZonaSegura;
+        private bool _verificoC2EstableConPinza;
 
         // Hitos observados para los 7 niveles
         private bool _bajoGeneralEnNivel0;
@@ -117,6 +138,27 @@ namespace TableroSimulador.Domain.Monofasico220V
         public bool ArmadoDinValidado => _armadoDinValidado;
         public int IntentosArmadoDinInvalidos => _intentosArmadoDinInvalidos;
         public ResultadoValidacionArmadoDin? UltimaValidacionArmadoDin => _ultimaValidacionArmadoDin;
+        public bool ModoObraCompleta1BActivo => _requiereCableadoInteractivo;
+        public bool CableadoObraValidado => _cableadoObraValidado;
+        public EtapaObra1B EtapaObra1BActual => _etapaObra1B;
+        public EspecificacionObra220V EspecificacionObraActual => _especificacionObra;
+        public IReadOnlyList<ConexionCable220V> CablesObraActuales => _cablesObra;
+        public ResultadoValidacionCableado220V? UltimaValidacionCableado => _ultimaValidacionCableado;
+        public int IntentosCableadoInvalidos => _intentosCableadoInvalidos;
+        public int CortocircuitosPorCableado => _cortocircuitosPorCableado;
+
+        public double CorrienteGeneralAmperes => _motorCorriente.CorrienteGeneralAmperes;
+        public double CorrienteDisyuntorAmperes => _motorCorriente.CorrienteDisyuntorAmperes;
+        public double CorrienteC1Amperes => _motorCorriente.CorrienteC1Amperes;
+        public double CorrienteC2Amperes => _motorCorriente.CorrienteC2Amperes;
+        public double CorrienteC3Amperes => _motorCorriente.CorrienteC3Amperes;
+        public PuntoPinza220V? PuntoPinzaActual => _puntoPinzaActual;
+        public ResultadoPinzaAmperometrica? UltimaMedicionPinza => _ultimaMedicionPinza;
+        public bool MidioSobrecargaC2ConPinza => _midioSobrecargaC2ConPinza;
+        public bool ObservoDisparoTermicoC2 => _observoDisparoTermicoC2;
+        public bool RedujoCargaC2ZonaSegura => _redujoCargaC2ZonaSegura;
+        public bool VerificoC2EstableConPinza => _verificoC2EstableConPinza;
+
         public PlantillaValidada220V? PlantillaActiva => _plantillaActiva;
         public RazonDiagnostico220V UltimaRazonDiagnostico { get; private set; }
         public string UltimoMensajeDiagnostico { get; private set; } = string.Empty;
@@ -189,14 +231,22 @@ namespace TableroSimulador.Domain.Monofasico220V
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
         public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
         public event Action<ResultadoValidacionArmadoDin>? OnArmadoDinValidado;
+        public event Action<EtapaObra1B>? OnEtapaObra1BCambiada;
+        public event Action? OnCableadoObraModificado;
+        public event Action<ResultadoValidacionCableado220V>? OnCableadoObraValidado;
+        public event Action<ResultadoValidacionCableado220V>? OnCortocircuitoPorCableado;
+        public event Action<ModuloTablero220V>? OnDisparoPorSobrecargaTermica;
+        public event Action<ResultadoPinzaAmperometrica>? OnPinzaMedicionRealizada;
         public event Action<ResultadoEvaluacion220V>? OnSesionFinalizada;
 
         public MotorTableroMonofasico(IProveedorTiempo? reloj = null)
         {
             _reloj = reloj ?? new ProveedorTiempoSistema();
             InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+            InicializarCalibresPorDefecto();
             EstablecerSlotsCanonicos();
             _evaluador.Evaluar(_llaves, TipoFalla220V.Ninguna, false);
+            _motorCorriente.RecalcularCorrientes(_evaluador);
         }
 
         public void IniciarSesion(
@@ -205,6 +255,48 @@ namespace TableroSimulador.Domain.Monofasico220V
             ModoSimulacion? modoOverride = null)
         {
             IniciarSesionInterna(escenario, metadatos, modoOverride, null);
+        }
+
+        /// <summary>
+        /// Inicia el Nivel 1B directamente en modo Desafío de Obra Completo en 3 Etapas
+        /// (Etapa 1: Calibres y Riel DIN -> Etapa 2: Cableado punto a punto -> Etapa 3: Puesta en marcha + Radiografía AI-Ready).
+        /// </summary>
+        public void IniciarObraCompleta1B(
+            MetadatosSesion? metadatos = null,
+            ModoSimulacion? modoOverride = null,
+            EspecificacionObra220V? especificacion = null)
+        {
+            IniciarSesionInterna(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, metadatos, modoOverride, null);
+            HabilitarCableadoInteractivoObra1B(especificacion);
+        }
+
+        /// <summary>
+        /// Activa el modo de Obra Completa en 3 Etapas sobre una sesión activa de Nivel 1B.
+        /// </summary>
+        public void HabilitarCableadoInteractivoObra1B(EspecificacionObra220V? especificacion = null)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin)
+            {
+                return;
+            }
+
+            _especificacionObra = especificacion ?? EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+            _requiereCableadoInteractivo = true;
+            _cableadoObraValidado = false;
+            _etapaObra1B = _armadoDinValidado
+                ? EtapaObra1B.Etapa2_CableadoPuntoAPunto
+                : EtapaObra1B.Etapa1_SeleccionYMontajeDin;
+            _cablesObra.Clear();
+            _siguienteIdCable = 1;
+            _ultimaValidacionCableado = null;
+            _intentosCableadoInvalidos = 0;
+            _cortocircuitosPorCableado = 0;
+            InicializarCalibresPorDefecto();
+
+            EvaluadorObjetivos220V.InicializarObjetivos(EscenarioActual, _objetivosActuales, true);
+            EvaluarObjetivosYNotificar();
+            OnEtapaObra1BCambiada?.Invoke(_etapaObra1B);
+            OnEstadoTableroCambiado?.Invoke();
         }
 
         /// <summary>
@@ -293,6 +385,23 @@ namespace TableroSimulador.Domain.Monofasico220V
             _ultimoResultado = null;
             _intentosArmadoDinInvalidos = 0;
             _ultimaValidacionArmadoDin = null;
+            _especificacionObra = EspecificacionObra220V.CrearViviendaGradoMedioAEA();
+            _requiereCableadoInteractivo = false;
+            _cableadoObraValidado = true;
+            _etapaObra1B = EtapaObra1B.Etapa3_PuestaEnMarcha;
+            _cablesObra.Clear();
+            _siguienteIdCable = 1;
+            _intentosCableadoInvalidos = 0;
+            _cortocircuitosPorCableado = 0;
+            _ultimaValidacionCableado = null;
+            InicializarCalibresPorDefecto();
+
+            _puntoPinzaActual = null;
+            _ultimaMedicionPinza = null;
+            _midioSobrecargaC2ConPinza = false;
+            _observoDisparoTermicoC2 = false;
+            _redujoCargaC2ZonaSegura = false;
+            _verificoC2EstableConPinza = false;
 
             _modulosVerificadosCeroVoltsTrasCorte.Clear();
             _infracciones.Clear();
@@ -348,6 +457,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                     FallaActiva = TipoFalla220V.Ninguna;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Abajo);
                     _armadoDinValidado = false;
+                    _etapaObra1B = EtapaObra1B.Etapa1_SeleccionYMontajeDin;
                     LimpiarSlotsDin();
                     break;
 
@@ -381,12 +491,21 @@ namespace TableroSimulador.Domain.Monofasico220V
                     EstablecerSlotsCanonicos();
                     break;
 
+                case EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica:
+                    FallaActiva = TipoFalla220V.SobrecargaTermicaC2;
+                    InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
+                    break;
+
                 default:
                     throw new ArgumentOutOfRangeException(nameof(escenario));
             }
 
+            _motorCorriente.InicializarParaEscenario(escenario);
             _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
-            EvaluadorObjetivos220V.InicializarObjetivos(escenario, _objetivosActuales);
+            _motorCorriente.RecalcularCorrientes(_evaluador);
+            EvaluadorObjetivos220V.InicializarObjetivos(escenario, _objetivosActuales, _requiereCableadoInteractivo);
 
             string detalleInicio = plantillaActiva != null
                 ? "Inicio de sesión Módulo 1 por plantilla [" + plantillaActiva.Id + "] '" + plantillaActiva.Titulo + "' (" + plantillaActiva.Institucion + ")."
@@ -484,6 +603,9 @@ namespace TableroSimulador.Domain.Monofasico220V
             if (resultado.EsValido)
             {
                 _armadoDinValidado = true;
+                _etapaObra1B = _requiereCableadoInteractivo
+                    ? EtapaObra1B.Etapa2_CableadoPuntoAPunto
+                    : EtapaObra1B.Etapa3_PuestaEnMarcha;
                 UltimaRazonDiagnostico = RazonDiagnostico220V.ArmadoDinAprobado;
                 UltimoMensajeDiagnostico = resultado.ResumenTecnico;
                 RegistrarEvento(
@@ -504,8 +626,412 @@ namespace TableroSimulador.Domain.Monofasico220V
 
             EvaluarObjetivosYNotificar();
             OnArmadoDinValidado?.Invoke(resultado);
+            if (resultado.EsValido)
+            {
+                OnEtapaObra1BCambiada?.Invoke(_etapaObra1B);
+            }
             OnEstadoTableroCambiado?.Invoke();
             return resultado;
+        }
+
+        public CalibreTermica220V ObtenerCalibreSeleccionado(ModuloTablero220V modulo)
+        {
+            if (_calibresSeleccionados.TryGetValue(modulo, out CalibreTermica220V cal))
+            {
+                return cal;
+            }
+            return _especificacionObra.ObtenerCalibreRequerido(modulo);
+        }
+
+        public bool SeleccionarCalibreModulo(ModuloTablero220V modulo, CalibreTermica220V calibre)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || _armadoDinValidado)
+            {
+                return false;
+            }
+            if (modulo == ModuloTablero220V.Diferencial || !Enum.IsDefined(typeof(CalibreTermica220V), calibre))
+            {
+                return false;
+            }
+
+            _calibresSeleccionados[modulo] = calibre;
+            _ultimaValidacionArmadoDin = null;
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        /// <summary>
+        /// Valida disposición en riel DIN + calibres elegidos contra la ficha de vivienda (AEA 90364-7-770)
+        /// y habilita Etapa 2 (Cableado punto a punto).
+        /// </summary>
+        public ResultadoValidacionArmadoDin ConfirmarMontajeYPasarACableado()
+        {
+            if (_sesionActiva && RequiereArmadoDin && !_requiereCableadoInteractivo)
+            {
+                _requiereCableadoInteractivo = true;
+                _cableadoObraValidado = false;
+                EvaluadorObjetivos220V.InicializarObjetivos(EscenarioActual, _objetivosActuales, true);
+            }
+
+            ResultadoValidacionArmadoDin resDin = ValidadorArmadoDinAEA.Validar(_slotsArmadoDin);
+            List<string> erroresTotales = new List<string>(resDin.ErroresNormativos);
+
+            ModuloTablero220V[] mods = new ModuloTablero220V[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.PiaC1Iluminacion,
+                ModuloTablero220V.PiaC2Tomas,
+                ModuloTablero220V.PiaC3Taller
+            };
+
+            for (int i = 0; i < mods.Length; i++)
+            {
+                ModuloTablero220V mod = mods[i];
+                CalibreTermica220V req = _especificacionObra.ObtenerCalibreRequerido(mod);
+                CalibreTermica220V elegido = ObtenerCalibreSeleccionado(mod);
+                if (elegido != req)
+                {
+                    erroresTotales.Add("Calibre inadecuado en " + CatalogoTextosMonofasico220V.ObtenerNombreModulo(mod)
+                        + ": seleccionaste " + elegido + " y la ficha de vivienda AEA 90364-7-770 exige " + req + ".");
+                }
+            }
+
+            bool aprobado = erroresTotales.Count == 0;
+            string resumen = aprobado
+                ? "✓ Etapa 1 aprobada (calibres y riel DIN según AEA 90364-7-770). Pasás a Etapa 2: cableado punto a punto."
+                : erroresTotales[0];
+
+            ResultadoValidacionArmadoDin finalRes = new ResultadoValidacionArmadoDin(aprobado, erroresTotales, resumen);
+            _ultimaValidacionArmadoDin = finalRes;
+
+            if (!_sesionActiva)
+            {
+                return finalRes;
+            }
+
+            if (aprobado)
+            {
+                _armadoDinValidado = true;
+                _cableadoObraValidado = false;
+                _etapaObra1B = EtapaObra1B.Etapa2_CableadoPuntoAPunto;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.ArmadoDinAprobado;
+                UltimoMensajeDiagnostico = resumen;
+                RegistrarEvento(TipoEventoTelemetria.PasoCompletado, ReglaDeOro.CortarFuentesTension, "Etapa 1 Obra 1B aprobada: calibres y riel DIN AEA 90364.");
+            }
+            else
+            {
+                _intentosArmadoDinInvalidos++;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.ArmadoDinInvalido;
+                UltimoMensajeDiagnostico = resumen;
+                RegistrarEvento(TipoEventoTelemetria.Infraccion, ReglaDeOro.CortarFuentesTension, "Etapa 1 Obra 1B rechazada: " + resumen);
+            }
+
+            EvaluarObjetivosYNotificar();
+            OnArmadoDinValidado?.Invoke(finalRes);
+            if (aprobado)
+            {
+                OnEtapaObra1BCambiada?.Invoke(_etapaObra1B);
+            }
+            OnEstadoTableroCambiado?.Invoke();
+            return finalRes;
+        }
+
+        public bool AgregarCable(
+            BorneMonofasicoId origen,
+            BorneMonofasicoId destino,
+            ColorConductorIRAM color,
+            SeccionConductorMm2 seccion)
+        {
+            return AgregarCable((PuntoConexionObra220V)(int)origen, (PuntoConexionObra220V)(int)destino, color, seccion);
+        }
+
+        public bool AgregarCable(
+            PuntoConexionObra220V origen,
+            PuntoConexionObra220V destino,
+            ColorConductorIRAM color,
+            SeccionConductorMm2 seccion)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || !_armadoDinValidado || !_requiereCableadoInteractivo || _cableadoObraValidado)
+            {
+                return false;
+            }
+            if (origen == destino)
+            {
+                return false;
+            }
+            if (!Enum.IsDefined(typeof(PuntoConexionObra220V), origen)
+                || !Enum.IsDefined(typeof(PuntoConexionObra220V), destino)
+                || !Enum.IsDefined(typeof(ColorConductorIRAM), color)
+                || !Enum.IsDefined(typeof(SeccionConductorMm2), seccion))
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _cablesObra.Count; i++)
+            {
+                ConexionCable220V ex = _cablesObra[i];
+                if ((ex.Origen == origen && ex.Destino == destino) || (ex.Origen == destino && ex.Destino == origen))
+                {
+                    return false;
+                }
+            }
+
+            _cablesObra.Add(new ConexionCable220V(_siguienteIdCable++, origen, destino, color, seccion));
+            _ultimaValidacionCableado = null;
+            OnCableadoObraModificado?.Invoke();
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public bool QuitarUltimoCable()
+        {
+            if (!_sesionActiva || !_requiereCableadoInteractivo || _cableadoObraValidado || _cablesObra.Count == 0)
+            {
+                return false;
+            }
+
+            _cablesObra.RemoveAt(_cablesObra.Count - 1);
+            _ultimaValidacionCableado = null;
+            OnCableadoObraModificado?.Invoke();
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public bool QuitarCable(int cableId)
+        {
+            if (!_sesionActiva || !_requiereCableadoInteractivo || _cableadoObraValidado)
+            {
+                return false;
+            }
+
+            for (int i = 0; i < _cablesObra.Count; i++)
+            {
+                if (_cablesObra[i].Id == cableId)
+                {
+                    _cablesObra.RemoveAt(i);
+                    _ultimaValidacionCableado = null;
+                    OnCableadoObraModificado?.Invoke();
+                    OnEstadoTableroCambiado?.Invoke();
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        public void VaciarCablesObra()
+        {
+            if (!_sesionActiva || !_requiereCableadoInteractivo || _cableadoObraValidado)
+            {
+                return;
+            }
+
+            _cablesObra.Clear();
+            _ultimaValidacionCableado = null;
+            OnCableadoObraModificado?.Invoke();
+            OnEstadoTableroCambiado?.Invoke();
+        }
+
+        /// <summary>
+        /// Carga el cableado normativo canónico completo (útil para pruebas automatizadas).
+        /// </summary>
+        public void CompletarCableadoNormativoParaPrueba()
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || !_armadoDinValidado)
+            {
+                return;
+            }
+
+            if (!_requiereCableadoInteractivo)
+            {
+                _requiereCableadoInteractivo = true;
+                _cableadoObraValidado = false;
+                _etapaObra1B = EtapaObra1B.Etapa2_CableadoPuntoAPunto;
+                EvaluadorObjetivos220V.InicializarObjetivos(EscenarioActual, _objetivosActuales, true);
+            }
+
+            _cablesObra.Clear();
+            List<ConexionCable220V> canon = ValidadorCableadoAEA.CrearCableadoNormativoCanonico();
+            for (int i = 0; i < canon.Count; i++)
+            {
+                _cablesObra.Add(canon[i]);
+            }
+            _siguienteIdCable = canon.Count + 1;
+            _ultimaValidacionCableado = null;
+            OnCableadoObraModificado?.Invoke();
+            OnEstadoTableroCambiado?.Invoke();
+        }
+
+        public ResultadoValidacionCableado220V EnergizarYProbarObra()
+        {
+            return ValidarCableadoObra();
+        }
+
+        public ResultadoValidacionCableado220V ValidarCableadoObra()
+        {
+            ResultadoValidacionCableado220V res = ValidadorCableadoAEA.Evaluar(_cablesObra, _especificacionObra, _calibresSeleccionados);
+            _ultimaValidacionCableado = res;
+
+            if (!_sesionActiva)
+            {
+                return res;
+            }
+
+            if (res.HayCortocircuito)
+            {
+                _cortocircuitosPorCableado++;
+                _intentosCableadoInvalidos++;
+                ModuloTablero220V disparado = res.ModuloDisparadoPorCorto ?? ModuloTablero220V.PiaGeneral;
+                _llaves[disparado] = EstadoLlave220V.Disparada;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.CortocircuitoPorCableado;
+                UltimoMensajeDiagnostico = res.ResumenTecnico;
+
+                RegistrarInfraccion(
+                    TipoInfraccion220V.CortocircuitoPorCableadoObra,
+                    ReglaDeOro.CortarFuentesTension,
+                    TipoInfraccion.AccionFueraDeOrden,
+                    25,
+                    res.ResumenTecnico);
+
+                OnCortocircuitoPorCableado?.Invoke(res);
+                OnLlaveCambiada?.Invoke(disparado, EstadoLlave220V.Disparada, true);
+                OnCableadoObraValidado?.Invoke(res);
+                OnEstadoTableroCambiado?.Invoke();
+                return res;
+            }
+
+            if (!res.EsNormativamenteAprobado)
+            {
+                _intentosCableadoInvalidos++;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.CableadoObraInvalido;
+                UltimoMensajeDiagnostico = res.ResumenTecnico;
+
+                if (res.TieneBypassDiferencial)
+                {
+                    RegistrarInfraccion(
+                        TipoInfraccion220V.BypassProteccionDiferencial,
+                        ReglaDeOro.CortarFuentesTension,
+                        TipoInfraccion.AccionFueraDeOrden,
+                        30,
+                        "Bypass del Disyuntor Diferencial detectado en cableado de Obra 1B.");
+                }
+                else
+                {
+                    RegistrarEvento(TipoEventoTelemetria.Infraccion, null, "Observación normativa en cableado Obra 1B: " + res.ResumenTecnico);
+                }
+
+                OnCableadoObraValidado?.Invoke(res);
+                OnEstadoTableroCambiado?.Invoke();
+                return res;
+            }
+
+            // Aprobado normativamente -> Etapa 3 (Puesta en Marcha Real)
+            _cableadoObraValidado = true;
+            _etapaObra1B = EtapaObra1B.Etapa3_PuestaEnMarcha;
+            InicializarDiccionarioLlaves(EstadoLlave220V.Abajo);
+            _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+            _motorCorriente.RecalcularCorrientes(_evaluador);
+            UltimaRazonDiagnostico = RazonDiagnostico220V.CableadoObraAprobado;
+            UltimoMensajeDiagnostico = res.ResumenTecnico;
+
+            RegistrarEvento(
+                TipoEventoTelemetria.PasoCompletado,
+                ReglaDeOro.CortarFuentesTension,
+                "Etapa 2 Obra 1B aprobada: cableado normativo AEA 90364 / IRAM 2183 verificado.");
+
+            EvaluarObjetivosYNotificar();
+            OnCableadoObraValidado?.Invoke(res);
+            OnEtapaObra1BCambiada?.Invoke(_etapaObra1B);
+            OnEstadoTableroCambiado?.Invoke();
+            return res;
+        }
+
+        public RadiografiaObra220V GenerarRadiografiaObra()
+        {
+            ResultadoValidacionCableado220V evalCable = _ultimaValidacionCableado
+                ?? ValidadorCableadoAEA.Evaluar(_cablesObra, _especificacionObra, _calibresSeleccionados);
+
+            List<SlotMontadoRadiografia> slots = new List<SlotMontadoRadiografia>(ValidadorArmadoDinAEA.CantidadRanuras);
+            for (int i = 0; i < _slotsArmadoDin.Length; i++)
+            {
+                ModuloTablero220V? mod = _slotsArmadoDin[i];
+                if (!mod.HasValue)
+                {
+                    slots.Add(new SlotMontadoRadiografia(i + 1, "VACIO", "Ranura libre", "N/A"));
+                }
+                else
+                {
+                    string calibreTxt = mod.Value == ModuloTablero220V.Diferencial
+                        ? "ID 40A / 30mA"
+                        : ObtenerCalibreSeleccionado(mod.Value).ToString();
+                    slots.Add(new SlotMontadoRadiografia(
+                        i + 1,
+                        ValidadorCableadoAEA.ObtenerCodigoModuloArgentino(mod.Value),
+                        CatalogoTextosMonofasico220V.ObtenerNombreModulo(mod.Value),
+                        calibreTxt));
+                }
+            }
+
+            List<CableTendidoRadiografia> cablesDto = new List<CableTendidoRadiografia>(_cablesObra.Count);
+            for (int i = 0; i < _cablesObra.Count; i++)
+            {
+                ConexionCable220V c = _cablesObra[i];
+                cablesDto.Add(new CableTendidoRadiografia(
+                    c.Id,
+                    ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(c.Origen),
+                    ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(c.Destino),
+                    ValidadorCableadoAEA.ObtenerEtiquetaColorIRAM(c.Color),
+                    ValidadorCableadoAEA.ObtenerSeccionMm2(c.Seccion),
+                    ValidadorCableadoAEA.ObtenerCorrienteAdmisible(c.Seccion)));
+            }
+
+            ResultadoElectricoRadiografia resElec = new ResultadoElectricoRadiografia(
+                evalCable.EsNormativamenteAprobado,
+                evalCable.HayCortocircuito,
+                evalCable.ModuloDisparadoPorCorto.HasValue
+                    ? ValidadorCableadoAEA.ObtenerCodigoModuloArgentino(evalCable.ModuloDisparadoPorCorto.Value)
+                    : null,
+                evalCable.TieneBypassDiferencial,
+                evalCable.TienePuestaATierraCompleta,
+                evalCable.CircuitosEnergizados[0],
+                evalCable.CircuitosEnergizados[1],
+                evalCable.CircuitosEnergizados[2],
+                evalCable.CircuitosProtegidosPorDiferencial[0],
+                evalCable.CircuitosProtegidosPorDiferencial[1],
+                evalCable.CircuitosProtegidosPorDiferencial[2]);
+
+            int puntajeEst = 100
+                - (_armadoDinValidado ? 0 : 30)
+                - (_cableadoObraValidado ? 0 : 40)
+                - (_proboBotonTestDiferencial ? 0 : 10)
+                - Math.Min(20, _intentosArmadoDinInvalidos * 5)
+                - Math.Min(30, _cortocircuitosPorCableado * 15)
+                - Math.Min(20, _intentosCableadoInvalidos * 5);
+            if (puntajeEst < 0) puntajeEst = 0;
+
+            ResumenCompetenciasObra comp = new ResumenCompetenciasObra(
+                _armadoDinValidado,
+                _cableadoObraValidado,
+                _proboBotonTestDiferencial,
+                _intentosArmadoDinInvalidos,
+                _intentosCableadoInvalidos,
+                _cortocircuitosPorCableado,
+                _cablesObra.Count,
+                puntajeEst);
+
+            return new RadiografiaObra220V(
+                _reloj.UtcNow,
+                _especificacionObra,
+                slots,
+                cablesDto,
+                resElec,
+                evalCable.HallazgosAEA,
+                comp);
+        }
+
+        public string ExportarRadiografiaObraJson(bool indentado = true)
+        {
+            return SerializadorRadiografiaObraJson.Serializar(GenerarRadiografiaObra(), indentado);
         }
 
         public EstadoLlave220V ObtenerEstadoLlave(ModuloTablero220V modulo)
@@ -539,7 +1065,172 @@ namespace TableroSimulador.Domain.Monofasico220V
             estado.CargaC1Activa = _evaluador.CargaC1Activa;
             estado.CargaC2Activa = _evaluador.CargaC2Activa;
             estado.CargaC3Activa = _evaluador.CargaC3Activa;
+            estado.CorrienteGeneralA = _motorCorriente.CorrienteGeneralAmperes;
+            estado.CorrienteC1A = _motorCorriente.CorrienteC1Amperes;
+            estado.CorrienteC2A = _motorCorriente.CorrienteC2Amperes;
+            estado.CorrienteC3A = _motorCorriente.CorrienteC3Amperes;
+            estado.CargaTermicaC2 = _motorCorriente.ObtenerEstadoTermicoCircuito(ModuloTablero220V.PiaC2Tomas).CargaTermica;
             return estado;
+        }
+
+        public bool EstaArtefactoEncendido(int indiceArtefacto)
+        {
+            return _motorCorriente.EstaArtefactoEncendido(indiceArtefacto);
+        }
+
+        public bool AlternarArtefacto(int indiceArtefacto)
+        {
+            bool nuevo = !_motorCorriente.EstaArtefactoEncendido(indiceArtefacto);
+            return CambiarEstadoArtefacto(indiceArtefacto, nuevo);
+        }
+
+        public bool CambiarEstadoArtefacto(int indiceArtefacto, bool encendido)
+        {
+            if (!_sesionActiva)
+            {
+                return false;
+            }
+
+            if (!_motorCorriente.EstablecerArtefacto(indiceArtefacto, encendido))
+            {
+                return false;
+            }
+
+            _motorCorriente.RecalcularCorrientes(_evaluador);
+
+            if (EscenarioActual == EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica)
+            {
+                double sumaC2 = _motorCorriente.ObtenerSumaCorrienteConectadaCircuito(ModuloTablero220V.PiaC2Tomas);
+                if (sumaC2 <= CatalogoCargas220V.ObtenerCorrienteNominalProteccion(ModuloTablero220V.PiaC2Tomas) + 1e-6)
+                {
+                    _redujoCargaC2ZonaSegura = true;
+                }
+            }
+
+            ArtefactoDomiciliario220V art = CatalogoCargas220V.Artefactos[indiceArtefacto];
+            RegistrarEvento(
+                TipoEventoTelemetria.PasoCompletado,
+                null,
+                "Artefacto '" + art.Nombre + "' -> " + (encendido ? "ENCENDIDO" : "APAGADO")
+                    + " (I_C2=" + EvaluadorCorrienteYSobrecarga220V.FormatearAmperes(_motorCorriente.CorrienteC2Amperes) + ").");
+
+            if (_puntoPinzaActual.HasValue)
+            {
+                _ultimaMedicionPinza = _motorCorriente.MedirConPinza(_puntoPinzaActual.Value);
+            }
+
+            EvaluarObjetivosYNotificar();
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public EstadoCargaCircuito220V ObtenerEstadoCargaCircuito(ModuloTablero220V circuito)
+        {
+            return _motorCorriente.ObtenerEstadoCargaCircuito(circuito);
+        }
+
+        public EstadoTermicoCircuito220V ObtenerEstadoTermicoCircuito(ModuloTablero220V circuito)
+        {
+            return _motorCorriente.ObtenerEstadoTermicoCircuito(circuito);
+        }
+
+        /// <summary>
+        /// Avanza la simulación térmica progresiva de sobrecarga (Zero-GC en el camino normal sin disparo).
+        /// Devuelve true si se produjo un disparo térmico progresivo en alguna térmica terminal.
+        /// </summary>
+        public bool AvanzarTiempo(float deltaSegundos)
+        {
+            if (!_sesionActiva || deltaSegundos <= 0f)
+            {
+                return false;
+            }
+
+            if (RequiereArmadoDin && (!_armadoDinValidado || (_requiereCableadoInteractivo && !_cableadoObraValidado)))
+            {
+                return false;
+            }
+
+            bool disparo = _motorCorriente.AvanzarTiempo(deltaSegundos, _llaves, _evaluador, out ModuloTablero220V? moduloDisparado);
+            if (!disparo || !moduloDisparado.HasValue)
+            {
+                return false;
+            }
+
+            // Re-evaluar con la falla real del escenario para mantener invariantes intactos
+            _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+            _motorCorriente.RecalcularCorrientes(_evaluador);
+
+            ModuloTablero220V mod = moduloDisparado.Value;
+            UltimaRazonDiagnostico = RazonDiagnostico220V.DisparoPorSobrecargaTermica;
+            UltimoMensajeDiagnostico = "¡DISPARO TÉRMICO POR SOBRECARGA EN "
+                + CatalogoTextosMonofasico220V.ObtenerNombreModulo(mod)
+                + "! El consumo superó el calibre nominal (el Disyuntor permanece arriba).";
+
+            if (mod == ModuloTablero220V.PiaC2Tomas
+                && _llaves[ModuloTablero220V.Diferencial] == EstadoLlave220V.Arriba)
+            {
+                _observoDisparoTermicoC2 = true;
+            }
+
+            if (_puntoPinzaActual.HasValue)
+            {
+                _ultimaMedicionPinza = _motorCorriente.MedirConPinza(_puntoPinzaActual.Value);
+            }
+
+            RegistrarEvento(
+                TipoEventoTelemetria.PasoCompletado,
+                null,
+                "Disparo térmico progresivo por sobrecarga en " + CatalogoTextosMonofasico220V.ObtenerNombreModulo(mod) + ".");
+
+            EvaluarObjetivosYNotificar();
+            OnDisparoPorSobrecargaTermica?.Invoke(mod);
+            OnLlaveCambiada?.Invoke(mod, EstadoLlave220V.Disparada, true);
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public ResultadoPinzaAmperometrica MedirCorrientePinza(PuntoPinza220V punto)
+        {
+            _puntoPinzaActual = punto;
+            ResultadoPinzaAmperometrica res = _motorCorriente.MedirConPinza(punto);
+            _ultimaMedicionPinza = res;
+
+            if (_sesionActiva)
+            {
+                _totalMedicionesValidas++;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.MedicionPinzaAmperometrica;
+                UltimoMensajeDiagnostico = "PINZA A~: " + res.TextoDisplay + " — " + res.DescripcionTecnica;
+
+                if (punto == PuntoPinza220V.CircuitoC2)
+                {
+                    if (res.EnSobrecarga)
+                    {
+                        _midioSobrecargaC2ConPinza = true;
+                    }
+                    else if (_redujoCargaC2ZonaSegura && CargaC1Activa && CargaC2Activa && CargaC3Activa)
+                    {
+                        _verificoC2EstableConPinza = true;
+                    }
+                }
+
+                RegistrarEvento(
+                    TipoEventoTelemetria.FaseVerificada,
+                    null,
+                    "Medición Pinza A~ [" + res.NombreTramo + "] = " + res.TextoDisplay);
+
+                EvaluarObjetivosYNotificar();
+                OnPinzaMedicionRealizada?.Invoke(res);
+                OnEstadoTableroCambiado?.Invoke();
+            }
+
+            return res;
+        }
+
+        public void SoltarPinzaAmperometrica()
+        {
+            _puntoPinzaActual = null;
+            _ultimaMedicionPinza = null;
+            OnEstadoTableroCambiado?.Invoke();
         }
 
         public bool AlternarLlave(ModuloTablero220V modulo)
@@ -571,6 +1262,14 @@ namespace TableroSimulador.Domain.Monofasico220V
                 return false;
             }
 
+            if (RequiereArmadoDin && _requiereCableadoInteractivo && !_cableadoObraValidado)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.CableadoObraInvalido;
+                UltimoMensajeDiagnostico = "Completá y aprobá primero el cableado normativo AEA 90364 en Etapa 2 antes de energizar las llaves.";
+                OnEstadoTableroCambiado?.Invoke();
+                return false;
+            }
+
             if (nuevoEstado == EstadoLlave220V.Disparada)
             {
                 throw new ArgumentException("Un operario no puede poner manualmente una llave en estado Disparada.", nameof(nuevoEstado));
@@ -587,6 +1286,10 @@ namespace TableroSimulador.Domain.Monofasico220V
                 && _llaves[ModuloTablero220V.PiaC3Taller] == EstadoLlave220V.Abajo;
 
             _llaves[modulo] = nuevoEstado;
+            if (nuevoEstado == EstadoLlave220V.Arriba)
+            {
+                _motorCorriente.NotificarLlaveSubida(modulo);
+            }
 
             // Si vuelve a energizar ITM General o Disyuntor, debe volver a verificar 0 V antes de intervenir
             if ((modulo == ModuloTablero220V.PiaGeneral || modulo == ModuloTablero220V.Diferencial)
@@ -596,6 +1299,11 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             bool disparoAutomatico = _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+            _motorCorriente.RecalcularCorrientes(_evaluador);
+            if (_puntoPinzaActual.HasValue)
+            {
+                _ultimaMedicionPinza = _motorCorriente.MedirConPinza(_puntoPinzaActual.Value);
+            }
             bool disparoDiferencial = _evaluador.UltimoDisparoDiferencial;
             bool disparoCortoC3 = _evaluador.UltimoDisparoCortocircuitoC3;
 
@@ -724,6 +1432,14 @@ namespace TableroSimulador.Domain.Monofasico220V
                 return false;
             }
 
+            if (RequiereArmadoDin && _requiereCableadoInteractivo && !_cableadoObraValidado)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.CableadoObraInvalido;
+                UltimoMensajeDiagnostico = "Completá y aprobá primero el cableado normativo AEA 90364 en Etapa 2 antes de probar el botón Test (T).";
+                OnEstadoTableroCambiado?.Invoke();
+                return false;
+            }
+
             EstadoElectricoBorne inL = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.Diferencial_EntradaL);
             EstadoElectricoBorne inN = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.Diferencial_EntradaN);
             bool tieneAlimentacion = inL.TieneFase && inN.TieneNeutro;
@@ -732,6 +1448,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             {
                 _llaves[ModuloTablero220V.Diferencial] = EstadoLlave220V.Disparada;
                 _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+                _motorCorriente.RecalcularCorrientes(_evaluador);
                 _proboBotonTestDiferencial = true;
                 _ultimoIntentoBotonTestSinTension = false;
                 UltimaRazonDiagnostico = RazonDiagnostico220V.DisparoPorBotonTest;
@@ -1131,6 +1848,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             {
                 _fallaReparada = true;
                 _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+                _motorCorriente.RecalcularCorrientes(_evaluador);
 
                 mensaje = infraccionSinVerificar
                     ? "Térmica C1 reemplazada y reparada, pero se registró infracción grave por NO verificar 0 V antes de intervenir."
@@ -1281,6 +1999,16 @@ namespace TableroSimulador.Domain.Monofasico220V
                 NombreEscenarioPersonalizado = _plantillaActiva != null ? ObtenerNombreEscenarioActual() : null,
                 ArmadoDinValidado = _armadoDinValidado,
                 IntentosArmadoDinInvalidos = _intentosArmadoDinInvalidos,
+                ModoObraCompleta1BActivo = _requiereCableadoInteractivo,
+                CableadoObraValidado = _cableadoObraValidado,
+                IntentosCableadoInvalidos = _intentosCableadoInvalidos,
+                CortocircuitosPorCableado = _cortocircuitosPorCableado,
+                MidioSobrecargaC2ConPinza = _midioSobrecargaC2ConPinza,
+                ObservoDisparoTermicoC2 = _observoDisparoTermicoC2,
+                RedujoCargaC2ZonaSegura = _redujoCargaC2ZonaSegura,
+                VerificoC2EstableConPinza = _verificoC2EstableConPinza,
+                SobrecargaActivaC2 = _motorCorriente.ObtenerSumaCorrienteConectadaCircuito(ModuloTablero220V.PiaC2Tomas)
+                    > CatalogoCargas220V.ObtenerCorrienteNominalProteccion(ModuloTablero220V.PiaC2Tomas) + 1e-6,
                 Infracciones = _infracciones,
                 LineaDeTiempo = _lineaDeTiempo
             };
@@ -1471,6 +2199,14 @@ namespace TableroSimulador.Domain.Monofasico220V
             _llaves[ModuloTablero220V.PiaC1Iluminacion] = estadoInicial;
             _llaves[ModuloTablero220V.PiaC2Tomas] = estadoInicial;
             _llaves[ModuloTablero220V.PiaC3Taller] = estadoInicial;
+        }
+
+        private void InicializarCalibresPorDefecto()
+        {
+            _calibresSeleccionados[ModuloTablero220V.PiaGeneral] = _especificacionObra.CalibreGeneralRequerido;
+            _calibresSeleccionados[ModuloTablero220V.PiaC1Iluminacion] = _especificacionObra.ObtenerCalibreRequerido(ModuloTablero220V.PiaC1Iluminacion);
+            _calibresSeleccionados[ModuloTablero220V.PiaC2Tomas] = _especificacionObra.ObtenerCalibreRequerido(ModuloTablero220V.PiaC2Tomas);
+            _calibresSeleccionados[ModuloTablero220V.PiaC3Taller] = _especificacionObra.ObtenerCalibreRequerido(ModuloTablero220V.PiaC3Taller);
         }
 
         private void EstablecerSlotsCanonicos()
