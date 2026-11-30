@@ -36,3 +36,5 @@ sysinfo.txt
 *.unitypackage
 crashlytics-build.properties
 !TableroSimulador.sln
+!TableroSimulador.Domain/*.csproj
+!TableroSimulador.Tests/*.csproj

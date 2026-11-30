@@ -15,6 +15,9 @@ namespace TableroSimulador.Domain.Enums
         CompletadaConExito = 2,
 
         /// <summary>Ocurrió un accidente eléctrico fatal que detuvo la simulación inmediatamente.</summary>
-        FallidaPorAccidente = 3
+        FallidaPorAccidente = 3,
+
+        /// <summary>El operador detectó una condición insegura (ej. retorno de tensión) y detuvo la maniobra a tiempo.</summary>
+        DetenidaPorCondicionInsegura = 4
     }
 }
