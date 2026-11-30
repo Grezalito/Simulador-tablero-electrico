@@ -4,8 +4,7 @@ using System;
 namespace TableroSimulador.Domain.Monofasico220V
 {
     /// <summary>
-    /// Proveedor dinámico de pistas de razonamiento de taller para el Módulo 1 (Tablero Monofásico 220 V).
-    /// Evalúa el estado eléctrico real del motor y el escenario activo para guiar el criterio técnico sin instrucciones robóticas.
+    /// Proveedor dinámico de pistas de razonamiento de taller (AEA 90364 / IRAM 2183) para los 7 niveles del Módulo 1.
     /// </summary>
     public static class ProveedorPistaCriterio220V
     {
@@ -23,18 +22,90 @@ namespace TableroSimulador.Domain.Monofasico220V
 
             switch (motor.EscenarioActual)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                    return ObtenerPistaNivel0(motor);
+
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                    return ObtenerPistaNivel1(motor);
+
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return ObtenerPistaEscenario1(motor);
 
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     return ObtenerPistaEscenario2(motor);
 
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return ObtenerPistaNivel4CortoC3(motor);
+
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return ObtenerPistaNivel5NeutroC2(motor);
+
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return ObtenerPistaEscenario3(motor);
 
                 default:
-                    return "Inspeccioná tensiones y protecciones del tablero 220 V antes de emitir dictamen.";
+                    return "Inspeccioná tensiones y protecciones del tablero seccional 220 V antes de emitir dictamen.";
             }
+        }
+
+        private static string ObtenerPistaNivel0(MotorTableroMonofasico motor)
+        {
+            if (!motor.BajoGeneralEnNivel0)
+            {
+                return "Activá Flujo 220V [F] si querés ver el recorrido de la fase y bajá la ITM General C25 para comprobar que todo el lado carga pasa a 0 V.";
+            }
+
+            if (!motor.SubioGeneralTrasCorteEnNivel0)
+            {
+                return "Ahora volvé a subir la ITM General C25 para confirmar el retorno de 220 V en los 3 testigos de circuitos terminales.";
+            }
+
+            if (!motor.ProboSelectividadC1EnNivel0)
+            {
+                return "Bajá únicamente la Térmica C1 Iluminación (IUG C10) y observá cómo C2 Tomas y C3 Taller siguen funcionando con 220 V.";
+            }
+
+            if (!motor.ProboBotonTestDiferencial)
+            {
+                return "Presioná el botón azul Test (T) del Disyuntor Diferencial (con 220 V en entrada) para comprobar su disparo protector.";
+            }
+
+            if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
+            {
+                return "Restablecé el Disyuntor Diferencial y subí Térmica C1 para dejar los 3 testigos en 220 V · OK.";
+            }
+
+            return "¡Excelente! Completaste los 4 hitos de Nivel 0. Presioná 'Emitir Dictamen' y elegí tablero sano para pasar al Nivel 1.";
+        }
+
+        private static string ObtenerPistaNivel1(MotorTableroMonofasico motor)
+        {
+            if (!motor.SeleccionoModoVoltajeAC)
+            {
+                return "Activá [2] Tester y seleccioná la escala V~ 600V antes de apoyar las puntas en un tablero con tensión.";
+            }
+
+            if (!motor.MidioFaseNeutro220V)
+            {
+                return "Fijá la Punta Negra (clic derecho) en un borne Neutro N (Celeste) y tocá con Punta Roja (clic izquierdo) su Fase L (Marrón) para leer 220 V~.";
+            }
+
+            if (!motor.MidioFaseTierra220V || !motor.MidioNeutroTierra0V)
+            {
+                return "Fijá la Punta Negra en la Bornera PAT / PE (Verde-Amarillo) y medí primero contra Fase L (220 V~) y luego contra Neutro N (0 V~).";
+            }
+
+            if (!motor.VerificoCeroVoltsLadoCargaConGeneralBaja)
+            {
+                return "Pasá a [1] Mano, bajá la ITM General C25 y luego medí en V~ 600V sobre un borne del lado carga para comprobar 0 V~.";
+            }
+
+            if (!motor.MidioContinuidadConTableroEnCeroVolts)
+            {
+                return "Con la ITM General C25 baja (0 V~ en lado carga), pasá el tester a Ω CONT. y medí entre Entrada L y Salida L de una térmica (por ejemplo C1).";
+            }
+
+            return "Dominaste V~ 600V y Ω Continuidad segura sin quemar el fusible. Ya podés presionar 'Emitir Dictamen' para cerrar el Nivel 1.";
         }
 
         private static string ObtenerPistaEscenario1(MotorTableroMonofasico motor)
@@ -42,7 +113,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             if (motor.UltimoIntentoBotonTestSinTension
                 && motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral) != EstadoLlave220V.Arriba)
             {
-                return "El botón azul T simula una fuga interna usando la propia tensión de red: necesitás que la PIA General esté arriba (220 V en la entrada del diferencial) para que dispare.";
+                return "El botón azul Test (T) simula una fuga interna usando la tensión de red: necesitás que la ITM General C25 esté arriba (220 V en entrada del Disyuntor) para que dispare.";
             }
 
             if (!motor.MidioFaseNeutro220V)
@@ -52,12 +123,12 @@ namespace TableroSimulador.Domain.Monofasico220V
 
             if (!motor.MidioFaseTierra220V)
             {
-                return "Verificá ahora en V~ 600V que la Barra PE de tierra esté bien referenciada: entre Fase L (Marrón) y Barra PE deberías leer 220 V~.";
+                return "Verificá ahora en V~ 600V que la Bornera PAT / PE esté bien referenciada: entre Fase L (Marrón) y PAT deberías leer 220 V~.";
             }
 
             if (!motor.MidioNeutroTierra0V)
             {
-                return "Completá la tríada normativa midiendo en V~ 600V entre Neutro N (Celeste) y la Barra PE: en una instalación sana debe dar 0 V~.";
+                return "Completá la tríada normativa midiendo en V~ 600V entre Neutro N (Celeste) y la Bornera PAT / PE: en una instalación sana debe dar 0 V~.";
             }
 
             if (!motor.ProboBotonTestDiferencial)
@@ -65,18 +136,18 @@ namespace TableroSimulador.Domain.Monofasico220V
                 if (motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral) != EstadoLlave220V.Arriba
                     || motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial) != EstadoLlave220V.Arriba)
                 {
-                    return "Para probar el botón azul T del diferencial necesitás que tanto la PIA General como el Diferencial estén arriba con 220 V en su entrada.";
+                    return "Para probar el botón azul Test (T) del Disyuntor necesitás que tanto la ITM General C25 como el Disyuntor Diferencial estén arriba con 220 V en entrada.";
                 }
 
-                return "Con las tensiones L-N, L-PE y N-PE verificadas y el diferencial alimentado con 220 V, probá el botón azul T del diferencial para comprobar su disparo real.";
+                return "Con las tensiones L–N, L–PAT y N–PAT verificadas y el Disyuntor alimentado con 220 V, probá el botón azul Test (T) para comprobar su disparo real.";
             }
 
             if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
             {
-                return "La protección diferencial disparó bien. Rearmá el diferencial y asegurate de que los 3 testigos (C1, C2 y C3) queden encendidos con 220 V antes de cerrar.";
+                return "El Disyuntor Diferencial disparó bien. Restablecé el Disyuntor y asegurate de que los 3 testigos (C1, C2 y C3) queden encendidos con 220 V antes de cerrar.";
             }
 
-            return "Tensiones normativas y disparo del diferencial comprobados con los 3 circuitos en servicio. Ya podés presionar 'Emitir Dictamen'.";
+            return "Tensiones normativas y disparo del Disyuntor comprobados con los 3 circuitos en servicio. Ya podés presionar 'Emitir Dictamen'.";
         }
 
         private static string ObtenerPistaEscenario2(MotorTableroMonofasico motor)
@@ -88,7 +159,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
             if (motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral) != EstadoLlave220V.Arriba)
             {
-                return "La PIA General está cortada: subila después de bajar las seccionales para poder rearmar el diferencial y probar cada circuito de a uno.";
+                return "La ITM General C25 está baja: subila después de bajar las térmicas terminales para poder restablecer el Disyuntor y probar cada circuito de a uno.";
             }
 
             if (estadoDiff != EstadoLlave220V.Arriba)
@@ -99,45 +170,85 @@ namespace TableroSimulador.Domain.Monofasico220V
 
                 if (todasArriba || estadoC2 == EstadoLlave220V.Arriba)
                 {
-                    return "Si subís el diferencial con la rama en fuga conectada, vuelve a saltar al instante. Aplicá método de descarte: bajá C1, C2 y C3, rearmá el diferencial y subilas de a una.";
+                    return "Si subís el Disyuntor con el circuito en fuga conectado, vuelve a saltar al instante. Aplicá método de descarte: bajá C1, C2 y C3, restablecé el disyuntor y subilas de a una.";
                 }
 
-                return "Con las térmicas seccionales abajo, rearmá el diferencial y luego subí C1, C2 y C3 de a una para descubrir cuál hace saltar la protección.";
+                return "Con las térmicas terminales abajo, restablecé el disyuntor y luego subí C1, C2 y C3 de a una para descubrir cuál hace saltar la protección.";
             }
 
             if (estadoC2 == EstadoLlave220V.Abajo && motor.CargaC1Activa && motor.CargaC3Activa)
             {
-                return "La fuga a tierra quedó aislada en C2 (abajo) y los circuitos sanos C1 + C3 tienen servicio de 220 V. Ya podés emitir tu dictamen técnico.";
+                return "La fuga a tierra quedó aislada en Térmica C2 (abajo) y los circuitos sanos C1 + C3 tienen servicio de 220 V. Ya podés emitir tu dictamen técnico.";
             }
 
-            return "El diferencial ya sostiene sin saltar. Dejá C2 (Tomas) abajo aislada y subí los circuitos sanos (C1 Luces y C3 Taller) para restituirles servicio.";
+            return "El Disyuntor ya sostiene sin saltar. Dejá Térmica C2 (Tomas) abajo aislada y subí los circuitos sanos (C1 Luces y C3 Taller) para restituirles servicio.";
+        }
+
+        private static string ObtenerPistaNivel4CortoC3(MotorTableroMonofasico motor)
+        {
+            if (!motor.ComproboTensionNormalEnC1C2OC3Entrada)
+            {
+                return "Observá que el Disyuntor Diferencial NO cayó y C1 + C2 siguen con servicio. Medí en V~ 600V en la entrada de Térmica C3 o en C1/C2 para confirmar 220 V~ normales.";
+            }
+
+            if (!motor.VerificoComportamientoCortocircuitoC3)
+            {
+                return "Comprobá el comportamiento de Térmica C3 Taller: si la subís con tensión, disparará de inmediato por cortocircuito magnético mientras el Disyuntor sigue arriba.";
+            }
+
+            if (!motor.CargaC1Activa || !motor.CargaC2Activa || motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC3Taller) == EstadoLlave220V.Arriba)
+            {
+                return "Dejá Térmica C3 Taller aislada (baja) y asegurate de que C1 Luces y C2 Tomas queden encendidos con 220 V.";
+            }
+
+            return "Diferenciaste un cortocircuito (disparo magnético de Térmica C3) de una fuga a tierra. Ya podés emitir el dictamen 'Cortocircuito aislado en C3 (Taller)'.";
+        }
+
+        private static string ObtenerPistaNivel5NeutroC2(MotorTableroMonofasico motor)
+        {
+            if (!motor.MidioC2SalidaLContraPAT220V)
+            {
+                return "Tomas C2 está apagado pero ninguna llave saltó. Medí en V~ 600V entre Salida L de Térmica C2 y la Bornera PAT / PE: te vas a sorprender al ver 220 V~ vivos.";
+            }
+
+            if (!motor.MidioC2SalidaLContraSalidaN0V)
+            {
+                return "Ya sabés que hay 220 V~ en Salida L respecto a PAT. Ahora medí entre Salida L y Salida N de Térmica C2 para comprobar si el neutro de salida está abierto (0 V~).";
+            }
+
+            if (!motor.MidioC2ConNeutroEntrada220V)
+            {
+                return "Para confirmar que el neutro llega bien hasta el módulo, medí en V~ 600V entre Entrada L (o Salida L) de C2 y Entrada N de C2: deberías leer 220 V~.";
+            }
+
+            return "Falla acotada con certeza: hay fase viva en C2 pero el neutro está cortado/abierto en salida de C2. Ya podés emitir tu dictamen técnico.";
         }
 
         private static string ObtenerPistaEscenario3(MotorTableroMonofasico motor)
         {
             if (!motor.DiagnosticoC1ConTester)
             {
-                return "El testigo de Luces C1 está apagado aunque su palanca está arriba. Seguí la tensión en C1 comparando su borne superior (Entrada L) contra el inferior (Salida L).";
+                return "El testigo de Luces C1 está apagado aunque su palanca está arriba. Seguí la tensión en Térmica C1 comparando su Entrada L (lado línea) contra su Salida L (lado carga).";
             }
 
             if (!motor.FallaReparada)
             {
                 if (motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral) == EstadoLlave220V.Arriba)
                 {
-                    return "Confirmaste 220 V arriba y 0 V abajo en C1 (contacto interno abierto). Antes de usar [3] Reemplazar, cortá la PIA General y verificá 0 V con el tester.";
+                    return "Confirmaste 220 V en entrada y 0 V en salida de C1 (contacto interno abierto). Antes de usar [3] Reemplazar, bajá la ITM General C25 y verificá 0 V con el tester.";
                 }
 
                 if (!motor.EstaModuloVerificadoCeroVolts(ModuloTablero220V.PiaC1Iluminacion))
                 {
-                    return "La PIA General ya está cortada, pero por regla de oro debés comprobar 0 V con el tester en la entrada de C1 respecto a Neutro o Tierra antes de reemplazarla.";
+                    return "La ITM General C25 ya está baja, pero por regla de oro debés comprobar 0 V con el tester en la entrada de Térmica C1 respecto a Neutro o PAT antes de reemplazarla.";
                 }
 
-                return "Corte y ausencia de tensión (0 V) verificados en C1. Pasá a [3] Reemplazar para cambiar la térmica C1 dañada con total seguridad.";
+                return "Corte y ausencia de tensión (0 V) verificados en Térmica C1. Pasá a [3] Reemplazar para cambiar el módulo dañado con total seguridad.";
             }
 
             if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
             {
-                return "Térmica C1 nueva instalada. Rearmá la PIA General y verificá que prendan los 3 testigos de carga (C1, C2 y C3) a 220 V antes de cerrar la orden.";
+                return "Térmica C1 nueva instalada. Restablecé la ITM General C25 y verificá que prendan los 3 testigos de carga (C1, C2 y C3) a 220 V antes de cerrar la orden.";
             }
 
             return "Térmica C1 reemplazada con corte seguro y los 3 circuitos funcionando a 220 V. Ya podés presionar 'Emitir Dictamen'.";

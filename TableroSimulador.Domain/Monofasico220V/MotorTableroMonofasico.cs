@@ -9,9 +9,9 @@ using TableroSimulador.Domain.Services;
 namespace TableroSimulador.Domain.Monofasico220V
 {
     /// <summary>
-    /// Motor de dominio puro del Módulo 1: Tablero Seccional Monofásico 220 V ~ 50 Hz.
-    /// Gestiona la topología física real, el multímetro digital (V~ y Continuidad con fusible real),
-    /// intervenciones de reemplazo con reglas vivas de seguridad, dictamen técnico y telemetría JSON v1.0.
+    /// Motor de dominio puro del Módulo 1: Tablero Seccional Monofásico 220 V ~ 50 Hz (AEA 90364 / IRAM 2183).
+    /// Gestiona los 7 niveles progresivos (Nivel 0 al 6), topología física real, multímetro digital (V~ y Continuidad con fusible real),
+    /// validación positiva en vivo (✓), intervenciones seguras, snapshot unifilar Zero-GC y telemetría JSON v1.0.
     /// </summary>
     public sealed class MotorTableroMonofasico
     {
@@ -21,6 +21,8 @@ namespace TableroSimulador.Domain.Monofasico220V
         private readonly HashSet<ModuloTablero220V> _modulosVerificadosCeroVoltsTrasCorte = new HashSet<ModuloTablero220V>();
         private readonly List<RegistroInfraccion> _infracciones = new List<RegistroInfraccion>();
         private readonly List<EventoTelemetria> _lineaDeTiempo = new List<EventoTelemetria>();
+        private readonly List<ObjetivoPractica220V> _objetivosActuales = new List<ObjetivoPractica220V>();
+        private readonly List<ObjetivoPractica220V> _objetivosRecienCompletados = new List<ObjetivoPractica220V>();
         private readonly EstadoMultimetro _multimetro = new EstadoMultimetro();
 
         private MetadatosSesion _metadatos = new MetadatosSesion(simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico);
@@ -31,14 +33,27 @@ namespace TableroSimulador.Domain.Monofasico220V
         private RegistroAccidente? _accidente;
         private ResultadoEvaluacion220V? _ultimoResultado;
 
-        // Hitos observados para diagnóstico y evaluación
+        // Hitos observados para los 7 niveles
+        private bool _bajoGeneralEnNivel0;
+        private bool _subioGeneralTrasCorteEnNivel0;
+        private bool _proboSelectividadC1EnNivel0;
+        private bool _seleccionoModoVoltajeAC;
+        private bool _verificoCeroVoltsLadoCargaConGeneralBaja;
+        private bool _midioContinuidadConTableroEnCeroVolts;
         private bool _midioFaseNeutro220V;
         private bool _midioFaseTierra220V;
         private bool _midioNeutroTierra0V;
         private bool _proboBotonTestDiferencial;
         private bool _ultimoIntentoBotonTestSinTension;
+        private bool _bajoLasTresTermicasTerminales;
+        private bool _restablecioDisyuntorEstableEnFugaC2;
         private bool _aplicoMetodoDescarte;
         private int _intentosRearmeSinDescarte;
+        private bool _comproboTensionNormalEnC1C2OC3Entrada;
+        private bool _verificoComportamientoCortocircuitoC3;
+        private bool _midioC2SalidaLContraPAT220V;
+        private bool _midioC2SalidaLContraSalidaN0V;
+        private bool _midioC2ConNeutroEntrada220V;
         private bool _midioEntradaC1ConTension;
         private bool _midioSalidaC1SinTension;
         private bool _diagnosticoC1ConTester;
@@ -48,31 +63,51 @@ namespace TableroSimulador.Domain.Monofasico220V
         private int _totalMedicionesValidas;
         private int _totalAyudasSolicitadas;
         private int _totalIntentosAyudaBloqueados;
+        private bool _emitioDictamenCorrecto;
 
         public EscenarioMonofasico220V EscenarioActual { get; private set; }
         public TipoFalla220V FallaActiva { get; private set; }
         public ModoSimulacion ModoActual { get; private set; }
+        public bool EsNivelConSeguridadActiva => EscenarioActual != EscenarioMonofasico220V.Nivel0_ExploracionYFlujo;
         public bool SesionActiva => _sesionActiva;
         public bool FallaReparada => _fallaReparada;
         public bool OcurrioAccidenteFatal => _ocurrioAccidenteFatal;
         public EstadoMultimetro Multimetro => _multimetro;
         public ResultadoEvaluacion220V? UltimoResultado => _ultimoResultado;
+        public IReadOnlyList<ObjetivoPractica220V> ObjetivosActuales => _objetivosActuales;
+        public IReadOnlyList<ObjetivoPractica220V> ObjetivosRecienCompletados => _objetivosRecienCompletados;
         public bool CargaC1Activa => _evaluador.CargaC1Activa;
         public bool CargaC2Activa => _evaluador.CargaC2Activa;
         public bool CargaC3Activa => _evaluador.CargaC3Activa;
+
+        public bool BajoGeneralEnNivel0 => _bajoGeneralEnNivel0;
+        public bool SubioGeneralTrasCorteEnNivel0 => _subioGeneralTrasCorteEnNivel0;
+        public bool ProboSelectividadC1EnNivel0 => _proboSelectividadC1EnNivel0;
+        public bool SeleccionoModoVoltajeAC => _seleccionoModoVoltajeAC;
+        public bool VerificoCeroVoltsLadoCargaConGeneralBaja => _verificoCeroVoltsLadoCargaConGeneralBaja;
+        public bool MidioContinuidadConTableroEnCeroVolts => _midioContinuidadConTableroEnCeroVolts;
         public bool MidioFaseNeutro220V => _midioFaseNeutro220V;
         public bool MidioFaseTierra220V => _midioFaseTierra220V;
         public bool MidioNeutroTierra0V => _midioNeutroTierra0V;
         public bool UltimoIntentoBotonTestSinTension => _ultimoIntentoBotonTestSinTension;
+        public bool BajoLasTresTermicasTerminales => _bajoLasTresTermicasTerminales;
+        public bool RestablecioDisyuntorEstableEnFugaC2 => _restablecioDisyuntorEstableEnFugaC2;
         public bool AplicoMetodoDescarte => _aplicoMetodoDescarte;
         public int IntentosRearmeSinDescarte => _intentosRearmeSinDescarte;
         public bool ProboBotonTestDiferencial => _proboBotonTestDiferencial;
+        public bool ComproboTensionNormalEnC1C2OC3Entrada => _comproboTensionNormalEnC1C2OC3Entrada;
+        public bool VerificoComportamientoCortocircuitoC3 => _verificoComportamientoCortocircuitoC3;
+        public bool MidioC2SalidaLContraPAT220V => _midioC2SalidaLContraPAT220V;
+        public bool MidioC2SalidaLContraSalidaN0V => _midioC2SalidaLContraSalidaN0V;
+        public bool MidioC2ConNeutroEntrada220V => _midioC2ConNeutroEntrada220V;
+        public bool DiagnosticoNeutroCortadoC2 => _midioC2SalidaLContraPAT220V && _midioC2SalidaLContraSalidaN0V && _midioC2ConNeutroEntrada220V;
         public bool DiagnosticoC1ConTester => _diagnosticoC1ConTester;
         public bool VerificoCeroVoltsAntesDeReemplazar => _verificoCeroVoltsAntesDeReemplazar;
         public int VecesIntervencionSinVerificarCeroVolts => _vecesIntervencionSinVerificarCeroVolts;
         public int VecesCambiapiezas => _vecesCambiapiezas;
         public int TotalPistasSolicitadas => _totalAyudasSolicitadas;
         public int TotalIntentosPistaBloqueados => _totalIntentosAyudaBloqueados;
+        public bool EmitioDictamenCorrecto => _emitioDictamenCorrecto;
         public RazonDiagnostico220V UltimaRazonDiagnostico { get; private set; }
         public string UltimoMensajeDiagnostico { get; private set; } = string.Empty;
 
@@ -103,6 +138,7 @@ namespace TableroSimulador.Domain.Monofasico220V
         public event Action<ResultadoMedicion>? OnFusibleQuemado;
         public event Action<ResultadoIntervencion220V>? OnModuloIntervenido;
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
+        public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
         public event Action<ResultadoEvaluacion220V>? OnSesionFinalizada;
 
         public MotorTableroMonofasico(IProveedorTiempo? reloj = null)
@@ -149,15 +185,29 @@ namespace TableroSimulador.Domain.Monofasico220V
             _modulosVerificadosCeroVoltsTrasCorte.Clear();
             _infracciones.Clear();
             _lineaDeTiempo.Clear();
+            _objetivosRecienCompletados.Clear();
             _multimetro.Reiniciar();
 
+            _bajoGeneralEnNivel0 = false;
+            _subioGeneralTrasCorteEnNivel0 = false;
+            _proboSelectividadC1EnNivel0 = false;
+            _seleccionoModoVoltajeAC = false;
+            _verificoCeroVoltsLadoCargaConGeneralBaja = false;
+            _midioContinuidadConTableroEnCeroVolts = false;
             _midioFaseNeutro220V = false;
             _midioFaseTierra220V = false;
             _midioNeutroTierra0V = false;
             _proboBotonTestDiferencial = false;
             _ultimoIntentoBotonTestSinTension = false;
+            _bajoLasTresTermicasTerminales = false;
+            _restablecioDisyuntorEstableEnFugaC2 = false;
             _aplicoMetodoDescarte = false;
             _intentosRearmeSinDescarte = 0;
+            _comproboTensionNormalEnC1C2OC3Entrada = false;
+            _verificoComportamientoCortocircuitoC3 = false;
+            _midioC2SalidaLContraPAT220V = false;
+            _midioC2SalidaLContraSalidaN0V = false;
+            _midioC2ConNeutroEntrada220V = false;
             _midioEntradaC1ConTension = false;
             _midioSalidaC1SinTension = false;
             _diagnosticoC1ConTester = false;
@@ -167,11 +217,14 @@ namespace TableroSimulador.Domain.Monofasico220V
             _totalMedicionesValidas = 0;
             _totalAyudasSolicitadas = 0;
             _totalIntentosAyudaBloqueados = 0;
+            _emitioDictamenCorrecto = false;
             UltimaRazonDiagnostico = RazonDiagnostico220V.Ninguna;
             UltimoMensajeDiagnostico = string.Empty;
 
             switch (escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     FallaActiva = TipoFalla220V.Ninguna;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
@@ -180,8 +233,18 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     FallaActiva = TipoFalla220V.FugaTierraC2;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
-                    // Como lo encuentra un electricista real al llegar: Diferencial disparado y las 3 seccionales arriba
                     _llaves[ModuloTablero220V.Diferencial] = EstadoLlave220V.Disparada;
+                    break;
+
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    FallaActiva = TipoFalla220V.CortocircuitoC3;
+                    InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+                    _llaves[ModuloTablero220V.PiaC3Taller] = EstadoLlave220V.Disparada;
+                    break;
+
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    FallaActiva = TipoFalla220V.NeutroCortadoC2;
+                    InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
                     break;
 
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
@@ -194,6 +257,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+            EvaluadorObjetivos220V.InicializarObjetivos(escenario, _objetivosActuales);
 
             RegistrarEvento(
                 TipoEventoTelemetria.InicioSesion,
@@ -213,6 +277,30 @@ namespace TableroSimulador.Domain.Monofasico220V
             return _evaluador.ObtenerEstadoBorne(borne);
         }
 
+        /// <summary>
+        /// Devuelve una instantánea Zero-GC (struct) del estado del esquema unifilar AEA y Flujo 220 V.
+        /// </summary>
+        public EstadoUnifilar220V ObtenerEstadoUnifilar()
+        {
+            EstadoUnifilar220V estado = new EstadoUnifilar220V();
+            estado.AcometidaEnergizada = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.PiaGeneral_EntradaL).TieneFase;
+            estado.EstadoItmGeneral = _llaves[ModuloTablero220V.PiaGeneral];
+            estado.TramoGeneralADisyuntorEnergizado = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.Diferencial_EntradaL).TieneFase;
+            estado.EstadoDisyuntor = _llaves[ModuloTablero220V.Diferencial];
+            estado.BarraDistribucionEnergizada = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.Diferencial_SalidaL).TieneFase;
+            estado.EstadoTermicaC1 = _llaves[ModuloTablero220V.PiaC1Iluminacion];
+            estado.EstadoTermicaC2 = _llaves[ModuloTablero220V.PiaC2Tomas];
+            estado.EstadoTermicaC3 = _llaves[ModuloTablero220V.PiaC3Taller];
+            estado.SalidaFaseC1Energizada = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.PiaC1_SalidaL).TieneFase;
+            estado.SalidaFaseC2Energizada = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.PiaC2_SalidaL).TieneFase;
+            estado.SalidaFaseC3Energizada = _evaluador.ObtenerEstadoBorne(BorneMonofasicoId.PiaC3_SalidaL).TieneFase;
+            estado.SalidaNeutroC2Abierta = FallaActiva == TipoFalla220V.NeutroCortadoC2 && !_fallaReparada;
+            estado.CargaC1Activa = _evaluador.CargaC1Activa;
+            estado.CargaC2Activa = _evaluador.CargaC2Activa;
+            estado.CargaC3Activa = _evaluador.CargaC3Activa;
+            return estado;
+        }
+
         public bool AlternarLlave(ModuloTablero220V modulo)
         {
             EstadoLlave220V actual = _llaves[modulo];
@@ -225,7 +313,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
         /// <summary>
         /// Cambia el estado de una llave DIN y re-evalúa inmediatamente la red eléctrica real.
-        /// Devuelve <c>true</c> si se produjo un disparo automático del diferencial durante la maniobra.
+        /// Devuelve <c>true</c> si se produjo un disparo automático (Disyuntor por fuga o Térmica C3 por cortocircuito).
         /// </summary>
         public bool CambiarEstadoLlave(ModuloTablero220V modulo, EstadoLlave220V nuevoEstado)
         {
@@ -251,7 +339,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
             _llaves[modulo] = nuevoEstado;
 
-            // Si vuelve a energizar el corte general o diferencial, debe volver a verificar 0 V antes de intervenir
+            // Si vuelve a energizar ITM General o Disyuntor, debe volver a verificar 0 V antes de intervenir
             if ((modulo == ModuloTablero220V.PiaGeneral || modulo == ModuloTablero220V.Diferencial)
                 && nuevoEstado == EstadoLlave220V.Arriba)
             {
@@ -259,11 +347,19 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             bool disparoAutomatico = _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
+            bool disparoDiferencial = _evaluador.UltimoDisparoDiferencial;
+            bool disparoCortoC3 = _evaluador.UltimoDisparoCortocircuitoC3;
 
-            if (disparoAutomatico)
+            if (disparoDiferencial)
             {
                 UltimaRazonDiagnostico = RazonDiagnostico220V.DisparoPorFugaTierra;
-                UltimoMensajeDiagnostico = "¡SALTO DE DIFERENCIAL! Fuga a tierra detectada en una rama energizada.";
+                UltimoMensajeDiagnostico = "¡DISPARO DEL DISYUNTOR DIFERENCIAL! Fuga a tierra detectada en un circuito terminal energizado.";
+            }
+            else if (disparoCortoC3)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.DisparoPorCortocircuito;
+                UltimoMensajeDiagnostico = "¡DISPARO MAGNÉTICO EN TÉRMICA C3! Cortocircuito franco en Taller (el Disyuntor permanece arriba).";
+                _verificoComportamientoCortocircuitoC3 = true;
             }
             else
             {
@@ -271,28 +367,62 @@ namespace TableroSimulador.Domain.Monofasico220V
                 if (modulo == ModuloTablero220V.PiaGeneral)
                 {
                     UltimoMensajeDiagnostico = nuevoEstado == EstadoLlave220V.Arriba
-                        ? "PIA General: ENERGIZADA (220 V aguas abajo)"
-                        : "PIA General: CORTADA (0 V aguas abajo)";
+                        ? "ITM General C25: ENERGIZADA (220 V en lado carga)"
+                        : "ITM General C25: DESENERGIZADA (0 V en lado carga)";
                 }
                 else
                 {
                     UltimoMensajeDiagnostico = CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo)
-                        + ": " + (nuevoEstado == EstadoLlave220V.Arriba ? "ENERGIZADO (ON)" : "CORTADO (OFF)");
+                        + ": " + (nuevoEstado == EstadoLlave220V.Arriba ? "ENERGIZADO (ON)" : "DESENERGIZADO (OFF)");
                 }
             }
+
+            string detalleDisparo = disparoDiferencial
+                ? " (DISPARO AUTOMÁTICO DISYUNTOR >30mA)"
+                : (disparoCortoC3 ? " (DISPARO MAGNÉTICO CORTOCIRCUITO TÉRMICA C3)" : string.Empty);
 
             RegistrarEvento(
                 TipoEventoTelemetria.PasoCompletado,
                 null,
-                "Maniobra " + CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo) + " -> " + _llaves[modulo]
-                    + (disparoAutomatico ? " (DISPARO AUTOMÁTICO DIFERENCIAL >30mA)" : string.Empty));
+                "Maniobra " + CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo) + " -> " + _llaves[modulo] + detalleDisparo);
 
-            // Seguimiento de método de descarte en Práctica 2
+            // Hitos de Nivel 0 (Anatomía y Flujo 220 V)
+            if (EscenarioActual == EscenarioMonofasico220V.Nivel0_ExploracionYFlujo)
+            {
+                if (modulo == ModuloTablero220V.PiaGeneral && nuevoEstado == EstadoLlave220V.Abajo
+                    && !CargaC1Activa && !CargaC2Activa && !CargaC3Activa)
+                {
+                    _bajoGeneralEnNivel0 = true;
+                }
+                else if (modulo == ModuloTablero220V.PiaGeneral && nuevoEstado == EstadoLlave220V.Arriba
+                    && _bajoGeneralEnNivel0 && CargaC1Activa && CargaC2Activa && CargaC3Activa)
+                {
+                    _subioGeneralTrasCorteEnNivel0 = true;
+                }
+
+                if (modulo == ModuloTablero220V.PiaC1Iluminacion && nuevoEstado == EstadoLlave220V.Abajo
+                    && !CargaC1Activa && CargaC2Activa && CargaC3Activa)
+                {
+                    _proboSelectividadC1EnNivel0 = true;
+                }
+            }
+
+            // Seguimiento de método de descarte en Nivel 3 (Fuga a tierra en C2)
             if (EscenarioActual == EscenarioMonofasico220V.Practica2_FugaTierraC2)
             {
+                bool todasAbajoAhora =
+                    _llaves[ModuloTablero220V.PiaC1Iluminacion] == EstadoLlave220V.Abajo
+                    && _llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Abajo
+                    && _llaves[ModuloTablero220V.PiaC3Taller] == EstadoLlave220V.Abajo;
+
+                if (todasAbajoAhora)
+                {
+                    _bajoLasTresTermicasTerminales = true;
+                }
+
                 if (modulo == ModuloTablero220V.Diferencial && nuevoEstado == EstadoLlave220V.Arriba)
                 {
-                    if (disparoAutomatico && todasSeccionalesArribaAntes)
+                    if (disparoDiferencial && todasSeccionalesArribaAntes)
                     {
                         _intentosRearmeSinDescarte++;
                         RegistrarInfraccion(
@@ -300,19 +430,26 @@ namespace TableroSimulador.Domain.Monofasico220V
                             ReglaDeOro.CortarFuentesTension,
                             TipoInfraccion.AccionFueraDeOrden,
                             15,
-                            "Intento de rearmar el diferencial con todas las térmicas seccionales arriba; aplicá descarte bajando C1, C2 y C3 primero.");
+                            "Intento de restablecer el Disyuntor con las 3 térmicas terminales arriba; aplicá descarte bajando C1, C2 y C3 primero.");
                     }
-                    else if (!disparoAutomatico && (todasSeccionalesAbajoAntes || _llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Abajo))
+                    else if (!disparoDiferencial && (todasSeccionalesAbajoAntes || _llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Abajo))
                     {
                         _aplicoMetodoDescarte = true;
+                        _restablecioDisyuntorEstableEnFugaC2 = true;
                     }
                 }
             }
 
+            EvaluarObjetivosYNotificar();
+
             OnLlaveCambiada?.Invoke(modulo, _llaves[modulo], disparoAutomatico);
-            if (disparoAutomatico && modulo != ModuloTablero220V.Diferencial)
+            if (disparoDiferencial && modulo != ModuloTablero220V.Diferencial)
             {
                 OnLlaveCambiada?.Invoke(ModuloTablero220V.Diferencial, EstadoLlave220V.Disparada, true);
+            }
+            if (disparoCortoC3 && modulo != ModuloTablero220V.PiaC3Taller)
+            {
+                OnLlaveCambiada?.Invoke(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Disparada, true);
             }
 
             OnEstadoTableroCambiado?.Invoke();
@@ -320,8 +457,8 @@ namespace TableroSimulador.Domain.Monofasico220V
         }
 
         /// <summary>
-        /// Presiona el botón azul 'T' (Test) del interruptor diferencial.
-        /// Solo dispara si el diferencial está Arriba Y recibe 220 V reales en su entrada.
+        /// Presiona el botón azul 'Test (T)' del Disyuntor Diferencial.
+        /// Solo dispara si el Disyuntor está Arriba Y recibe 220 V reales en su Entrada (lado línea).
         /// </summary>
         public bool PresionarBotonTestDiferencial()
         {
@@ -341,13 +478,14 @@ namespace TableroSimulador.Domain.Monofasico220V
                 _proboBotonTestDiferencial = true;
                 _ultimoIntentoBotonTestSinTension = false;
                 UltimaRazonDiagnostico = RazonDiagnostico220V.DisparoPorBotonTest;
-                UltimoMensajeDiagnostico = "¡Disparo de prueba exitoso! El botón Test (T) abrió el Diferencial correctamente.";
+                UltimoMensajeDiagnostico = "¡Disparo de prueba exitoso! El botón Test (T) abrió el Disyuntor Diferencial correctamente.";
 
                 RegistrarEvento(
                     TipoEventoTelemetria.PasoCompletado,
                     null,
-                    "Botón Test (T) presionado con 220 V presentes: el diferencial disparó correctamente.");
+                    "Botón Test (T) presionado con 220 V presentes: el Disyuntor Diferencial disparó correctamente.");
 
+                EvaluarObjetivosYNotificar();
                 OnLlaveCambiada?.Invoke(ModuloTablero220V.Diferencial, EstadoLlave220V.Disparada, true);
                 OnEstadoTableroCambiado?.Invoke();
                 return true;
@@ -356,13 +494,13 @@ namespace TableroSimulador.Domain.Monofasico220V
             _ultimoIntentoBotonTestSinTension = !tieneAlimentacion;
             UltimaRazonDiagnostico = RazonDiagnostico220V.BotonTestSinTension;
             UltimoMensajeDiagnostico = !tieneAlimentacion
-                ? "El botón Test (T) solo dispara si llegan 220 V al Diferencial."
-                : "El Diferencial ya está abajo o disparado; subilo con 220 V presentes para probar el botón Test (T).";
+                ? "El botón Test (T) solo dispara si llegan 220 V a la entrada del Disyuntor Diferencial."
+                : "El Disyuntor Diferencial ya está abajo o disparado; subilo con 220 V presentes para probar el botón Test (T).";
 
             RegistrarEvento(
                 TipoEventoTelemetria.FaseVerificada,
                 null,
-                "Botón Test (T) presionado sin tensión en entrada o diferencial abierto: no dispara (comportamiento físico real).");
+                "Botón Test (T) presionado sin tensión en entrada o Disyuntor abierto: no dispara (comportamiento físico real).");
 
             OnEstadoTableroCambiado?.Invoke();
             return false;
@@ -371,10 +509,17 @@ namespace TableroSimulador.Domain.Monofasico220V
         public void SeleccionarModoMultimetro(ModoMultimetro modo)
         {
             _multimetro.ModoActual = modo;
+            if (modo == ModoMultimetro.VoltajeAC)
+            {
+                _seleccionoModoVoltajeAC = true;
+            }
+
             if (_sesionActiva)
             {
                 RegistrarEvento(TipoEventoTelemetria.FaseVerificada, null, "Selector multímetro cambiado a " + modo + ".");
+                EvaluarObjetivosYNotificar();
             }
+
             OnEstadoTableroCambiado?.Invoke();
         }
 
@@ -457,15 +602,13 @@ namespace TableroSimulador.Domain.Monofasico220V
             EstadoElectricoBorne eNegro = _evaluador.ObtenerEstadoBorne(borneNegro);
             EstadoElectricoBorne eRojo = _evaluador.ObtenerEstadoBorne(borneRojo);
 
-            bool hay220VEntreBornes =
-                (eNegro.TieneFase && (eRojo.TieneNeutro || eRojo.EsTierra))
-                || (eRojo.TieneFase && (eNegro.TieneNeutro || eNegro.EsTierra));
-
+            double diferenciaPotencial = _evaluador.CalcularDiferenciaPotencial(borneNegro, borneRojo);
+            bool hay220VEntreBornes = diferenciaPotencial > 0.0;
             bool algunoFlotante = eNegro.EstaFlotante || eRojo.EstaFlotante;
 
             if (_multimetro.ModoActual == ModoMultimetro.VoltajeAC)
             {
-                double voltaje = hay220VEntreBornes ? EvaluadorElectrico220V.TensionNominalFaseVolts : 0.0;
+                double voltaje = diferenciaPotencial;
                 string textoDisplay = hay220VEntreBornes ? "220 V~" : "0 V~";
                 string desc = hay220VEntreBornes
                     ? "Tensión alterna presente: 220 V~ 50 Hz."
@@ -498,14 +641,14 @@ namespace TableroSimulador.Domain.Monofasico220V
                     ReglaDeOro.VerificarAusenciaTension,
                     "Medición V~ [" + borneNegro + " <-> " + borneRojo + "] = " + textoDisplay);
 
+                EvaluarObjetivosYNotificar();
                 OnMedicionRealizada?.Invoke(resultadoV);
                 OnEstadoTableroCambiado?.Invoke();
                 return resultadoV;
             }
 
-            // Modo Continuidad (Ω / BEEP)
-            bool peligroTensionEnContinuidad = hay220VEntreBornes || eNegro.TieneFase || eRojo.TieneFase;
-            if (peligroTensionEnContinuidad)
+            // Modo Continuidad (Ω / BEEP): ley estricta — quema fusible SI Y SOLO SI existe diferencia de potencial > 0 V entre ambos bornes
+            if (hay220VEntreBornes)
             {
                 _multimetro.FusibleQuemado = true;
                 _multimetro.VecesFusibleQuemado++;
@@ -563,7 +706,23 @@ namespace TableroSimulador.Domain.Monofasico220V
             UltimaRazonDiagnostico = RazonDiagnostico220V.MedicionNormal;
             UltimoMensajeDiagnostico = resultadoOhm.TextoDisplay + " — " + resultadoOhm.DescripcionTecnica;
 
-            // Detección de falla de C1 mediante prueba de continuidad sin tensión (palanca C1 arriba -> OL)
+            // Nivel 1: medición segura de continuidad entre entrada y salida de cualquier módulo con ITM General baja
+            if (_llaves[ModuloTablero220V.PiaGeneral] == EstadoLlave220V.Abajo
+                && EsParEntradaSalidaMismoModulo(borneNegro, borneRojo))
+            {
+                _midioContinuidadConTableroEnCeroVolts = true;
+            }
+
+            // Nivel 4: detección de cortocircuito en C3 por continuidad directa SalidaL-SalidaN
+            if (EscenarioActual == EscenarioMonofasico220V.Practica4_CortocircuitoC3
+                && hayContinuidad
+                && ((borneNegro == BorneMonofasicoId.PiaC3_SalidaL && borneRojo == BorneMonofasicoId.PiaC3_SalidaN)
+                    || (borneNegro == BorneMonofasicoId.PiaC3_SalidaN && borneRojo == BorneMonofasicoId.PiaC3_SalidaL)))
+            {
+                _verificoComportamientoCortocircuitoC3 = true;
+            }
+
+            // Nivel 6: detección de falla de C1 mediante prueba de continuidad sin tensión (palanca C1 arriba -> OL)
             if (EscenarioActual == EscenarioMonofasico220V.Practica3_TermicaC1Danada
                 && !hayContinuidad
                 && _llaves[ModuloTablero220V.PiaC1Iluminacion] == EstadoLlave220V.Arriba
@@ -578,6 +737,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 null,
                 "Medición Ω [" + borneNegro + " <-> " + borneRojo + "] = " + resultadoOhm.TextoDisplay);
 
+            EvaluarObjetivosYNotificar();
             OnMedicionRealizada?.Invoke(resultadoOhm);
             OnEstadoTableroCambiado?.Invoke();
             return resultadoOhm;
@@ -620,6 +780,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
         /// <summary>
         /// Ejecuta la intervención de reemplazo de un módulo DIN validando reglas vivas de seguridad eléctrica.
+        /// En Nivel 0 (Exploración) bloquea sin accidente fatal; en Niveles 1..6 electrocuta si Entrada L tiene > 0 V.
         /// </summary>
         public ResultadoIntervencion220V ReemplazarModulo(ModuloTablero220V modulo)
         {
@@ -628,17 +789,34 @@ namespace TableroSimulador.Domain.Monofasico220V
                 return new ResultadoIntervencion220V(modulo, false, false, false, false, _fallaReparada, "No hay una sesión activa.");
             }
 
+            if (!EsNivelConSeguridadActiva)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.IntervencionBloqueadaNivelExploracion;
+                UltimoMensajeDiagnostico = "Nivel 0 (Exploración): No hay módulos dañados para reemplazar. En un tablero real, siempre bajá primero la ITM General C25 y comprobá 0 V.";
+                ResultadoIntervencion220V bloqueadoN0 = new ResultadoIntervencion220V(
+                    modulo,
+                    false,
+                    false,
+                    false,
+                    false,
+                    _fallaReparada,
+                    UltimoMensajeDiagnostico);
+                OnModuloIntervenido?.Invoke(bloqueadoN0);
+                OnEstadoTableroCambiado?.Invoke();
+                return bloqueadoN0;
+            }
+
             BorneMonofasicoId borneEntradaL = EvaluadorElectrico220V.ObtenerBorneEntradaL(modulo);
             EstadoElectricoBorne estadoEntradaL = _evaluador.ObtenerEstadoBorne(borneEntradaL);
 
-            // 1. REGLA VIVA DE SEGURIDAD: Si EntradaL tiene tensión (> 0 V), ACCIDENTE ELÉCTRICO FATAL
+            // 1. REGLA VIVA DE SEGURIDAD: Si Entrada (lado línea) tiene tensión (> 0 V), ACCIDENTE ELÉCTRICO FATAL
             if (estadoEntradaL.PotencialRespectoTierra > 0.0)
             {
                 _ocurrioAccidenteFatal = true;
                 UltimaRazonDiagnostico = RazonDiagnostico220V.AccidenteElectrocucion;
                 string desc = "ACCIDENTE ELÉCTRICO (Electrocución): Intentaste reemplazar "
                     + CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo)
-                    + " con 220 V activos en su borne de entrada.";
+                    + " con 220 V activos en su entrada (lado línea).";
                 UltimoMensajeDiagnostico = desc;
 
                 _accidente = new RegistroAccidente(
@@ -677,7 +855,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                     TipoInfraccion.AccionFueraDeOrden,
                     45,
                     "Infracción grave: Reemplazaste " + CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo)
-                        + " sin verificar previamente 0 V en su entrada con el multímetro tras cortar PIA General.");
+                        + " sin verificar previamente 0 V en su entrada con el multímetro tras bajar ITM General C25.");
             }
             else
             {
@@ -699,7 +877,7 @@ namespace TableroSimulador.Domain.Monofasico220V
 
                 mensaje = infraccionSinVerificar
                     ? "Térmica C1 reemplazada y reparada, pero se registró infracción grave por NO verificar 0 V antes de intervenir."
-                    : "Térmica C1 dañada reemplazada con corte y verificación segura de 0 V. Podés rearmar el tablero y probar las cargas.";
+                    : "Térmica C1 dañada reemplazada con corte y verificación segura de 0 V. Podés subir la ITM General C25 y comprobar los testigos.";
 
                 RegistrarEvento(TipoEventoTelemetria.PasoCompletado, ReglaDeOro.CortarFuentesTension, mensaje);
             }
@@ -732,13 +910,14 @@ namespace TableroSimulador.Domain.Monofasico220V
                 : (cambiapiezas ? RazonDiagnostico220V.IntervencionCambiapiezas : RazonDiagnostico220V.IntervencionSegura);
             UltimoMensajeDiagnostico = mensaje;
 
+            EvaluarObjetivosYNotificar();
             OnModuloIntervenido?.Invoke(resultado);
             OnEstadoTableroCambiado?.Invoke();
             return resultado;
         }
 
         /// <summary>
-        /// Solicita una pista técnica contextual (permitida en Modo Guiado / Práctica; bloqueada en Modo Evaluación).
+        /// Solicita una pista técnica contextual (permitida en Modo Práctica; bloqueada en Modo Evaluación).
         /// </summary>
         public string SolicitarPista(out bool concedida)
         {
@@ -757,7 +936,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             _totalAyudasSolicitadas++;
-            string pista = ConstruirPistaContextual();
+            string pista = ProveedorPistaCriterio220V.ObtenerPista(this);
             RegistrarEvento(TipoEventoTelemetria.AyudaSolicitada, null, "Pista solicitada: " + pista);
             concedida = true;
             return pista;
@@ -774,7 +953,12 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             DictamenTecnico220V correcto = EvaluadorTelemetria220V.ObtenerDictamenCorrecto(EscenarioActual);
-            if (dictamen != correcto)
+            if (dictamen == correcto)
+            {
+                _emitioDictamenCorrecto = true;
+                EvaluarObjetivosYNotificar();
+            }
+            else
             {
                 RegistrarInfraccion(
                     TipoInfraccion220V.DictamenIncorrecto,
@@ -809,12 +993,23 @@ namespace TableroSimulador.Domain.Monofasico220V
                 CargaC2Activa = _evaluador.CargaC2Activa,
                 CargaC3Activa = _evaluador.CargaC3Activa,
                 EstadoPiaC2 = _llaves[ModuloTablero220V.PiaC2Tomas],
+                EstadoPiaC3 = _llaves[ModuloTablero220V.PiaC3Taller],
+                BajoGeneralEnNivel0 = _bajoGeneralEnNivel0,
+                SubioGeneralTrasCorteEnNivel0 = _subioGeneralTrasCorteEnNivel0,
+                ProboSelectividadC1EnNivel0 = _proboSelectividadC1EnNivel0,
+                VerificoCeroVoltsLadoCargaConGeneralBaja = _verificoCeroVoltsLadoCargaConGeneralBaja,
+                MidioContinuidadConTableroEnCeroVolts = _midioContinuidadConTableroEnCeroVolts,
                 MidioFaseNeutro220V = _midioFaseNeutro220V,
                 MidioFaseTierra220V = _midioFaseTierra220V,
                 MidioNeutroTierra0V = _midioNeutroTierra0V,
                 ProboBotonTestDiferencial = _proboBotonTestDiferencial,
                 AplicoMetodoDescarte = _aplicoMetodoDescarte,
                 IntentosRearmeSinDescarte = _intentosRearmeSinDescarte,
+                ComproboTensionNormalEnC1C2OC3Entrada = _comproboTensionNormalEnC1C2OC3Entrada,
+                VerificoComportamientoCortocircuitoC3 = _verificoComportamientoCortocircuitoC3,
+                MidioC2SalidaLContraPAT220V = _midioC2SalidaLContraPAT220V,
+                MidioC2SalidaLContraSalidaN0V = _midioC2SalidaLContraSalidaN0V,
+                MidioC2ConNeutroEntrada220V = _midioC2ConNeutroEntrada220V,
                 DiagnosticoC1ConTester = _diagnosticoC1ConTester,
                 VerificoCeroVoltsAntesDeReemplazar = _verificoCeroVoltsAntesDeReemplazar,
                 VecesIntervencionSinVerificarCeroVolts = _vecesIntervencionSinVerificarCeroVolts,
@@ -831,6 +1026,15 @@ namespace TableroSimulador.Domain.Monofasico220V
             OnSesionFinalizada?.Invoke(_ultimoResultado);
             OnEstadoTableroCambiado?.Invoke();
             return _ultimoResultado;
+        }
+
+        private void EvaluarObjetivosYNotificar()
+        {
+            EvaluadorObjetivos220V.EvaluarYActualizar(this, _objetivosActuales, _objetivosRecienCompletados);
+            for (int i = 0; i < _objetivosRecienCompletados.Count; i++)
+            {
+                OnObjetivoCompletado?.Invoke(_objetivosRecienCompletados[i]);
+            }
         }
 
         private void RegistrarHitosMedicionVoltaje(
@@ -851,13 +1055,55 @@ namespace TableroSimulador.Domain.Monofasico220V
                 {
                     _midioEntradaC1ConTension = true;
                 }
+
+                // Nivel 4: comprobar 220 V normales en C1, C2 o entrada de C3
+                if (EsBorneDeC1C2OC3Entrada(borneNegro) || EsBorneDeC1C2OC3Entrada(borneRojo))
+                {
+                    _comproboTensionNormalEnC1C2OC3Entrada = true;
+                }
+                if (borneNegro == BorneMonofasicoId.PiaC3_EntradaL || borneRojo == BorneMonofasicoId.PiaC3_EntradaL)
+                {
+                    _verificoComportamientoCortocircuitoC3 = true;
+                }
+
+                // Nivel 5: Neutro cortado en salida de C2 Tomas
+                if (EsParExacto(borneNegro, borneRojo, BorneMonofasicoId.PiaC2_SalidaL, BorneMonofasicoId.BarraPE))
+                {
+                    _midioC2SalidaLContraPAT220V = true;
+                }
+                if (EsParExacto(borneNegro, borneRojo, BorneMonofasicoId.PiaC2_EntradaL, BorneMonofasicoId.PiaC2_EntradaN)
+                    || EsParExacto(borneNegro, borneRojo, BorneMonofasicoId.PiaC2_SalidaL, BorneMonofasicoId.PiaC2_EntradaN))
+                {
+                    _midioC2ConNeutroEntrada220V = true;
+                }
             }
             else
             {
                 bool esNPE = (eNegro.TieneNeutro && eRojo.EsTierra) || (eRojo.TieneNeutro && eNegro.EsTierra);
                 if (esNPE) _midioNeutroTierra0V = true;
 
-                // En Práctica 3: detectar 0 V en Salida L de C1 contra Neutro o PE con la llave arriba
+                // Nivel 1: verificar 0 V~ en lado carga tras bajar ITM General C25
+                if (_llaves[ModuloTablero220V.PiaGeneral] == EstadoLlave220V.Abajo
+                    && (EsBorneFaseLadoCarga(borneNegro) || EsBorneFaseLadoCarga(borneRojo)))
+                {
+                    bool tieneRef = borneNegro == BorneMonofasicoId.BarraPE
+                        || borneRojo == BorneMonofasicoId.BarraPE
+                        || EvaluadorElectrico220V.EsBorneNeutro(borneNegro)
+                        || EvaluadorElectrico220V.EsBorneNeutro(borneRojo);
+                    if (tieneRef)
+                    {
+                        _verificoCeroVoltsLadoCargaConGeneralBaja = true;
+                    }
+                }
+
+                // Nivel 5: detectar 0 V~ entre C2.SalidaL y C2.SalidaN estando la térmica C2 arriba
+                if (_llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Arriba
+                    && EsParExacto(borneNegro, borneRojo, BorneMonofasicoId.PiaC2_SalidaL, BorneMonofasicoId.PiaC2_SalidaN))
+                {
+                    _midioC2SalidaLContraSalidaN0V = true;
+                }
+
+                // Nivel 6: detectar 0 V en Salida L de C1 contra Neutro o PAT con la llave arriba
                 bool tocoSalidaC1L = borneNegro == BorneMonofasicoId.PiaC1_SalidaL || borneRojo == BorneMonofasicoId.PiaC1_SalidaL;
                 bool otroEsReferencia = eNegro.TieneNeutro || eNegro.EsTierra || eRojo.TieneNeutro || eRojo.EsTierra
                     || EvaluadorElectrico220V.EsBorneNeutro(borneNegro) || EvaluadorElectrico220V.EsBorneNeutro(borneRojo);
@@ -874,6 +1120,39 @@ namespace TableroSimulador.Domain.Monofasico220V
             {
                 _diagnosticoC1ConTester = true;
             }
+        }
+
+        private static bool EsParExacto(BorneMonofasicoId a, BorneMonofasicoId b, BorneMonofasicoId x, BorneMonofasicoId y)
+        {
+            return (a == x && b == y) || (a == y && b == x);
+        }
+
+        private static bool EsBorneFaseLadoCarga(BorneMonofasicoId borne)
+        {
+            return EvaluadorElectrico220V.EsBorneFase(borne) && borne != BorneMonofasicoId.PiaGeneral_EntradaL;
+        }
+
+        private static bool EsBorneDeC1C2OC3Entrada(BorneMonofasicoId borne)
+        {
+            return borne == BorneMonofasicoId.PiaC1_EntradaL
+                || borne == BorneMonofasicoId.PiaC1_SalidaL
+                || borne == BorneMonofasicoId.PiaC2_EntradaL
+                || borne == BorneMonofasicoId.PiaC2_SalidaL
+                || borne == BorneMonofasicoId.PiaC3_EntradaL;
+        }
+
+        private static bool EsParEntradaSalidaMismoModulo(BorneMonofasicoId a, BorneMonofasicoId b)
+        {
+            int ia = (int)a;
+            int ib = (int)b;
+            if (ia >= 20 || ib >= 20) return false;
+            int modA = ia / 4;
+            int modB = ib / 4;
+            if (modA != modB) return false;
+            int subA = ia % 4;
+            int subB = ib % 4;
+            return (subA == 0 && subB == 2) || (subA == 2 && subB == 0)
+                || (subA == 1 && subB == 3) || (subA == 3 && subB == 1);
         }
 
         private void VerificarAusenciaTensionPorBorne(BorneMonofasicoId borneA, BorneMonofasicoId borneB)
@@ -915,17 +1194,11 @@ namespace TableroSimulador.Domain.Monofasico220V
                     _modulosVerificadosCeroVoltsTrasCorte.Add(ModuloTablero220V.PiaC3Taller);
                     break;
                 case BorneMonofasicoId.Diferencial_SalidaL:
-                    // El peine superior alimenta las entradas de C1, C2 y C3 directamente
                     _modulosVerificadosCeroVoltsTrasCorte.Add(ModuloTablero220V.PiaC1Iluminacion);
                     _modulosVerificadosCeroVoltsTrasCorte.Add(ModuloTablero220V.PiaC2Tomas);
                     _modulosVerificadosCeroVoltsTrasCorte.Add(ModuloTablero220V.PiaC3Taller);
                     break;
             }
-        }
-
-        private string ConstruirPistaContextual()
-        {
-            return ProveedorPistaCriterio220V.ObtenerPista(this);
         }
 
         private void InicializarDiccionarioLlaves(EstadoLlave220V estadoInicial)

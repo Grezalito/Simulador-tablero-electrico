@@ -13,11 +13,11 @@ namespace TableroSimulador.Domain.Monofasico220V
     public sealed class EstadoElectricoBorne
     {
         public BorneMonofasicoId BorneId { get; }
-        public bool TieneFase { get; }
-        public bool TieneNeutro { get; }
-        public bool EsTierra { get; }
-        public double PotencialRespectoTierra { get; }
-        public bool EstaFlotante { get; }
+        public bool TieneFase { get; internal set; }
+        public bool TieneNeutro { get; internal set; }
+        public bool EsTierra { get; internal set; }
+        public double PotencialRespectoTierra { get; internal set; }
+        public bool EstaFlotante { get; internal set; }
 
         public EstadoElectricoBorne(
             BorneMonofasicoId borneId,
@@ -27,12 +27,39 @@ namespace TableroSimulador.Domain.Monofasico220V
             double potencialRespectoTierra)
         {
             BorneId = borneId;
+            Actualizar(tieneFase, tieneNeutro, esTierra, potencialRespectoTierra);
+        }
+
+        internal void Actualizar(bool tieneFase, bool tieneNeutro, bool esTierra, double potencialRespectoTierra)
+        {
             TieneFase = tieneFase;
             TieneNeutro = tieneNeutro;
             EsTierra = esTierra;
             PotencialRespectoTierra = potencialRespectoTierra;
             EstaFlotante = !tieneFase && !tieneNeutro && !esTierra;
         }
+    }
+
+    /// <summary>
+    /// Instantánea sin alocaciones (struct) del estado del esquema unifilar AEA 90364 / Flujo 220 V.
+    /// </summary>
+    public struct EstadoUnifilar220V
+    {
+        public bool AcometidaEnergizada;
+        public EstadoLlave220V EstadoItmGeneral;
+        public bool TramoGeneralADisyuntorEnergizado;
+        public EstadoLlave220V EstadoDisyuntor;
+        public bool BarraDistribucionEnergizada;
+        public EstadoLlave220V EstadoTermicaC1;
+        public EstadoLlave220V EstadoTermicaC2;
+        public EstadoLlave220V EstadoTermicaC3;
+        public bool SalidaFaseC1Energizada;
+        public bool SalidaFaseC2Energizada;
+        public bool SalidaFaseC3Energizada;
+        public bool SalidaNeutroC2Abierta;
+        public bool CargaC1Activa;
+        public bool CargaC2Activa;
+        public bool CargaC3Activa;
     }
 
     /// <summary>
@@ -255,22 +282,79 @@ namespace TableroSimulador.Domain.Monofasico220V
     }
 
     /// <summary>
-    /// Textos descriptivos oficiales de normativa y UI para el Módulo 1 (220 V ~ 50 Hz).
+    /// Textos descriptivos oficiales de normativa argentina (AEA 90364 / IRAM 2183) y UI para el Módulo 1 (220 V ~ 50 Hz).
     /// </summary>
     public static class CatalogoTextosMonofasico220V
     {
         public const string SimuladorIdMonofasico = "tablero-monofasico-220v";
 
+        /// <summary>
+        /// Los 7 niveles curriculares ordenados progresivamente desde Nivel 0 hasta Nivel 6.
+        /// </summary>
+        public static readonly EscenarioMonofasico220V[] NivelesProgresivos = new EscenarioMonofasico220V[]
+        {
+            EscenarioMonofasico220V.Nivel0_ExploracionYFlujo,
+            EscenarioMonofasico220V.Nivel1_EscuelaMultimetro,
+            EscenarioMonofasico220V.Practica1_InspeccionYProtecciones,
+            EscenarioMonofasico220V.Practica2_FugaTierraC2,
+            EscenarioMonofasico220V.Practica4_CortocircuitoC3,
+            EscenarioMonofasico220V.Practica5_NeutroCortadoC2,
+            EscenarioMonofasico220V.Practica3_TermicaC1Danada
+        };
+
+        /// <summary>
+        /// Las 6 opciones de dictamen mostradas en el modal de cierre de orden.
+        /// </summary>
+        public static readonly DictamenTecnico220V[] DictamenesModal = new DictamenTecnico220V[]
+        {
+            DictamenTecnico220V.TableroSanoYProteccionesVerificadas,
+            DictamenTecnico220V.FugaATierraAisladaEnC2Tomas,
+            DictamenTecnico220V.CortocircuitoAisladoEnC3Taller,
+            DictamenTecnico220V.NeutroCortadoEnSalidaC2Tomas,
+            DictamenTecnico220V.TermicaC1DanadaReemplazadaConCorteSeguro,
+            DictamenTecnico220V.DiferencialDefectuosoRequiereReemplazo
+        };
+
+        public static int ObtenerIndiceNivel(EscenarioMonofasico220V escenario)
+        {
+            for (int i = 0; i < NivelesProgresivos.Length; i++)
+            {
+                if (NivelesProgresivos[i] == escenario)
+                {
+                    return i;
+                }
+            }
+            return 0;
+        }
+
+        public static EscenarioMonofasico220V? ObtenerSiguienteNivel(EscenarioMonofasico220V escenario)
+        {
+            int idx = ObtenerIndiceNivel(escenario);
+            if (idx >= 0 && idx + 1 < NivelesProgresivos.Length)
+            {
+                return NivelesProgresivos[idx + 1];
+            }
+            return null;
+        }
+
         public static string ObtenerNombreEscenario(EscenarioMonofasico220V escenario)
         {
             switch (escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                    return "Nivel 0: Anatomía y Flujo 220 V (Sin Falla)";
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                    return "Nivel 1: Escuela de Multímetro Paso a Paso";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
-                    return "Práctica 1: Inspección y Protecciones (Tablero Sano)";
+                    return "Nivel 2: Inspección y Protecciones (Tablero Sano)";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
-                    return "Práctica 2: Salta el Disyuntor (Fuga a Tierra en C2)";
+                    return "Nivel 3: Salta el Disyuntor (Fuga a Tierra en C2 Tomas)";
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return "Nivel 4: Cortocircuito en C3 Taller (Disparo Térmica)";
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return "Nivel 5: Neutro Cortado en C2 Tomas (Falla Peligrosa)";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
-                    return "Práctica 3: Falla Oculta C1 e Intervención Segura";
+                    return "Nivel 6: Falla Oculta en C1 e Intervención Segura";
                 default:
                     return escenario.ToString();
             }
@@ -280,14 +364,22 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                    return "NIVEL 0 · EXPLORACIÓN: Probá el corte de ITM General C25, selectividad de Térmica C1 y botón Test (T) del Disyuntor.";
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                    return "NIVEL 1 · MULTÍMETRO: Medí L–N (220 V~), L–PAT (220 V~), N–PAT (0 V~), bajá ITM General (0 V~) y medí Ω Continuidad segura.";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
-                    return "ORDEN DE TRABAJO: Verificá tensiones L-N, L-PE y N-PE, probá el botón T del diferencial, restituí los 3 circuitos y emití dictamen.";
+                    return "NIVEL 2 · INSPECCIÓN: Verificá tensiones L–N, L–PAT y N–PAT, probá el botón Test (T) del Disyuntor, restablecé 3 circuitos y emití dictamen.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
-                    return "ORDEN DE TRABAJO: Salta el disyuntor apenas suben las llaves. Aislá la falla por descarte, restituí circuitos sanos y emití dictamen.";
+                    return "NIVEL 3 · FUGA A TIERRA: Salta el Disyuntor al energizar. Aplicá método de descarte, aislá C2 Tomas, dejá C1 + C3 con 220 V y emití dictamen.";
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return "NIVEL 4 · CORTOCIRCUITO: Térmica C3 Taller disparó mientras C1 y C2 siguen con servicio. Comprobá la falla, aislá C3 y emití dictamen.";
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return "NIVEL 5 · NEUTRO CORTADO: Todas las llaves están arriba pero C2 Tomas no enciende. Medí salida vs. PAT y entrada de C2 para diagnosticar.";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
-                    return "ORDEN DE TRABAJO: Luces C1 no enciende aunque todas las llaves están arriba. Diagnosticá, reemplazá el módulo dañado con corte + 0 V y restituí servicio.";
+                    return "NIVEL 6 · FALLA OCULTA C1: Luces C1 está apagada con la llave arriba. Diagnosticá, bajá ITM General, verificá 0 V, reemplazá C1 y restablecé.";
                 default:
-                    return "ORDEN DE TRABAJO: Inspeccioná el tablero monofásico 220 V y emití dictamen técnico.";
+                    return "ORDEN DE TRABAJO: Inspeccioná el tablero seccional monofásico 220 V y emití dictamen técnico.";
             }
         }
 
@@ -302,7 +394,11 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case DictamenTecnico220V.TermicaC1DanadaReemplazadaConCorteSeguro:
                     return "Térmica C1 dañada reemplazada con corte y verificación segura";
                 case DictamenTecnico220V.DiferencialDefectuosoRequiereReemplazo:
-                    return "Diferencial general defectuoso; requiere reemplazo";
+                    return "Disyuntor Diferencial defectuoso; requiere reemplazo";
+                case DictamenTecnico220V.CortocircuitoAisladoEnC3Taller:
+                    return "Cortocircuito aislado en C3 (Taller)";
+                case DictamenTecnico220V.NeutroCortadoEnSalidaC2Tomas:
+                    return "Neutro cortado/abierto en salida de C2 (Tomas)";
                 case DictamenTecnico220V.SobrecargaEnCircuitoC3Taller:
                     return "Sobrecarga térmica en circuito C3 (Taller)";
                 default:
@@ -314,11 +410,11 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (modulo)
             {
-                case ModuloTablero220V.PiaGeneral: return "PIA General (C25)";
-                case ModuloTablero220V.Diferencial: return "Diferencial (40A / 30mA)";
-                case ModuloTablero220V.PiaC1Iluminacion: return "PIA C1 Iluminación (C10)";
-                case ModuloTablero220V.PiaC2Tomas: return "PIA C2 Tomas (C16)";
-                case ModuloTablero220V.PiaC3Taller: return "PIA C3 Taller (C20)";
+                case ModuloTablero220V.PiaGeneral: return "ITM General C25";
+                case ModuloTablero220V.Diferencial: return "Disyuntor Diferencial (ID 40A / 30mA)";
+                case ModuloTablero220V.PiaC1Iluminacion: return "Térmica C1 Iluminación (IUG C10)";
+                case ModuloTablero220V.PiaC2Tomas: return "Térmica C2 Tomas (TUG C16)";
+                case ModuloTablero220V.PiaC3Taller: return "Térmica C3 Taller (TUE C20)";
                 default: return modulo.ToString();
             }
         }
@@ -327,27 +423,27 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (borne)
             {
-                case BorneMonofasicoId.PiaGeneral_EntradaL: return "PIA General · Entrada L (Marrón)";
-                case BorneMonofasicoId.PiaGeneral_EntradaN: return "PIA General · Entrada N (Celeste)";
-                case BorneMonofasicoId.PiaGeneral_SalidaL: return "PIA General · Salida L (Marrón)";
-                case BorneMonofasicoId.PiaGeneral_SalidaN: return "PIA General · Salida N (Celeste)";
-                case BorneMonofasicoId.Diferencial_EntradaL: return "Diferencial · Entrada L (Marrón)";
-                case BorneMonofasicoId.Diferencial_EntradaN: return "Diferencial · Entrada N (Celeste)";
-                case BorneMonofasicoId.Diferencial_SalidaL: return "Diferencial · Salida L (Marrón)";
-                case BorneMonofasicoId.Diferencial_SalidaN: return "Diferencial · Salida N (Celeste)";
-                case BorneMonofasicoId.PiaC1_EntradaL: return "C1 Luces · Entrada L (Marrón)";
-                case BorneMonofasicoId.PiaC1_EntradaN: return "C1 Luces · Entrada N (Celeste)";
-                case BorneMonofasicoId.PiaC1_SalidaL: return "C1 Luces · Salida L (Marrón)";
-                case BorneMonofasicoId.PiaC1_SalidaN: return "C1 Luces · Salida N (Celeste)";
-                case BorneMonofasicoId.PiaC2_EntradaL: return "C2 Tomas · Entrada L (Marrón)";
-                case BorneMonofasicoId.PiaC2_EntradaN: return "C2 Tomas · Entrada N (Celeste)";
-                case BorneMonofasicoId.PiaC2_SalidaL: return "C2 Tomas · Salida L (Marrón)";
-                case BorneMonofasicoId.PiaC2_SalidaN: return "C2 Tomas · Salida N (Celeste)";
-                case BorneMonofasicoId.PiaC3_EntradaL: return "C3 Taller · Entrada L (Marrón)";
-                case BorneMonofasicoId.PiaC3_EntradaN: return "C3 Taller · Entrada N (Celeste)";
-                case BorneMonofasicoId.PiaC3_SalidaL: return "C3 Taller · Salida L (Marrón)";
-                case BorneMonofasicoId.PiaC3_SalidaN: return "C3 Taller · Salida N (Celeste)";
-                case BorneMonofasicoId.BarraPE: return "Barra PE · Tierra (Verde-Amarillo)";
+                case BorneMonofasicoId.PiaGeneral_EntradaL: return "ITM General · Entrada L (lado línea · Marrón)";
+                case BorneMonofasicoId.PiaGeneral_EntradaN: return "ITM General · Entrada N (lado línea · Celeste)";
+                case BorneMonofasicoId.PiaGeneral_SalidaL: return "ITM General · Salida L (lado carga · Marrón)";
+                case BorneMonofasicoId.PiaGeneral_SalidaN: return "ITM General · Salida N (lado carga · Celeste)";
+                case BorneMonofasicoId.Diferencial_EntradaL: return "Disyuntor · Entrada L (Marrón)";
+                case BorneMonofasicoId.Diferencial_EntradaN: return "Disyuntor · Entrada N (Celeste)";
+                case BorneMonofasicoId.Diferencial_SalidaL: return "Disyuntor · Salida L (Marrón)";
+                case BorneMonofasicoId.Diferencial_SalidaN: return "Disyuntor · Salida N (Celeste)";
+                case BorneMonofasicoId.PiaC1_EntradaL: return "Térmica C1 Luces · Entrada L (Marrón)";
+                case BorneMonofasicoId.PiaC1_EntradaN: return "Térmica C1 Luces · Entrada N (Celeste)";
+                case BorneMonofasicoId.PiaC1_SalidaL: return "Térmica C1 Luces · Salida L (Marrón)";
+                case BorneMonofasicoId.PiaC1_SalidaN: return "Térmica C1 Luces · Salida N (Celeste)";
+                case BorneMonofasicoId.PiaC2_EntradaL: return "Térmica C2 Tomas · Entrada L (Marrón)";
+                case BorneMonofasicoId.PiaC2_EntradaN: return "Térmica C2 Tomas · Entrada N (Celeste)";
+                case BorneMonofasicoId.PiaC2_SalidaL: return "Térmica C2 Tomas · Salida L (Marrón)";
+                case BorneMonofasicoId.PiaC2_SalidaN: return "Térmica C2 Tomas · Salida N (Celeste)";
+                case BorneMonofasicoId.PiaC3_EntradaL: return "Térmica C3 Taller · Entrada L (Marrón)";
+                case BorneMonofasicoId.PiaC3_EntradaN: return "Térmica C3 Taller · Entrada N (Celeste)";
+                case BorneMonofasicoId.PiaC3_SalidaL: return "Térmica C3 Taller · Salida L (Marrón)";
+                case BorneMonofasicoId.PiaC3_SalidaN: return "Térmica C3 Taller · Salida N (Celeste)";
+                case BorneMonofasicoId.BarraPE: return "Bornera PAT / PE · Puesta a Tierra (Verde-Amarillo)";
                 default: return borne.ToString();
             }
         }
@@ -356,14 +452,22 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                    return "Primer contacto sin riesgo: conocé la ITM General C25, el Disyuntor Diferencial (ID 40A / 30mA) y los circuitos terminales IUG, TUG y TUE observando el Flujo 220 V y el Unifilar AEA.";
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                    return "Entrenamiento guiado del multímetro digital: medí 220 V~ en L–N y L–PAT, comprobá 0 V~ en N–PAT, bajá la ITM General C25 para verificar 0 V y medí Continuidad (Ω) sin quemar el fusible.";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
-                    return "El cliente pide verificar su tablero nuevo: comprobá con el tester que lleguen 220 V entre Fase, Neutro y Tierra, probá el botón azul T del disyuntor y dejá los 3 circuitos con luz.";
+                    return "El cliente pide verificar su tablero seccional nuevo: comprobá con el tester que lleguen 220 V entre Fase, Neutro y Bornera PAT / PE, probá el botón azul Test (T) y dejá los 3 circuitos con energía.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
-                    return "El cliente llama porque salta el disyuntor apenas sube las llaves. Encontrale qué circuito tiene la fuga y dejale el resto con luz.";
+                    return "El cliente llama porque salta el Disyuntor Diferencial apenas sube las llaves. Aplicá el método de descarte bajando C1, C2 y C3 para aislar la fuga en C2 Tomas y dejar C1 y C3 con servicio.";
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return "En el taller saltó únicamente la Térmica C3 (TUE C20) mientras C1 y C2 siguen funcionando y el Disyuntor no cayó. Comprobá la selectividad del cortocircuito y dejá C3 aislada.";
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return "Todas las llaves están arriba y ninguna saltó, pero Tomas C2 no tiene servicio. ¡Cuidado! Usá el tester entre Salida L, Bornera PAT y Entrada N de C2 para descubrir el neutro cortado.";
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
-                    return "El cliente avisa que las luces C1 no prenden aunque todas las llaves están arriba. Encontrá la térmica fallada y cambiala cortando antes la general y verificando 0 V.";
+                    return "Las luces de C1 no encienden aunque la Térmica C1 está arriba. Comprobá 220 V en entrada y 0 V en salida, bajá la ITM General C25, verificá 0 V con el tester y reemplazá C1 de forma segura.";
                 default:
-                    return "Inspeccioná el tablero monofásico 220 V y emití tu dictamen técnico.";
+                    return "Inspeccioná el tablero seccional monofásico 220 V y emití tu dictamen técnico.";
             }
         }
 
@@ -371,10 +475,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             if (modo == ModoSimulacion.Guiado)
             {
-                return "MODO PRÁCTICA: Incluye botón 'Pista' con razonamiento de taller en vivo y consulta libre de ayuda.";
+                return "MODO PRÁCTICA: Incluye checklist en vivo [✓], visión Flujo 220V [F], esquema Unifilar AEA [U] y botón 'Pista' con criterio de taller.";
             }
 
-            return "MODO EVALUACIÓN: Sin pistas de criterio; desempeño evaluado de forma autónoma para reporte JSON v1.0.";
+            return "MODO EVALUACIÓN: Sin pistas, sin checklist ni Flujo 220V; desempeño evaluado de forma autónoma para reporte JSON v1.0.";
         }
 
         public static string ObtenerFuncionPedagogicaModulo(ModuloTablero220V modulo)
@@ -382,17 +486,17 @@ namespace TableroSimulador.Domain.Monofasico220V
             switch (modulo)
             {
                 case ModuloTablero220V.PiaGeneral:
-                    return "Corte general bipolar (25A): desconecta Fase y Neutro de todo el tablero.";
+                    return "ITM General C25 bipolar: desconecta Fase y Neutro de todo el lado carga del tablero.";
                 case ModuloTablero220V.Diferencial:
-                    return "Protege personas: dispara si detecta fuga a tierra > 30 mA.";
+                    return "Disyuntor Diferencial (ID 40A / 30mA): protege personas disparando ante fuga a tierra > 30 mA.";
                 case ModuloTablero220V.PiaC1Iluminacion:
-                    return "Termomagnética C1 (10A): protege contra sobrecarga y cortocircuito en Luces.";
+                    return "Térmica C1 Iluminación (IUG C10): protege contra sobrecarga y cortocircuito al circuito de luces.";
                 case ModuloTablero220V.PiaC2Tomas:
-                    return "Termomagnética C2 (16A): protege el circuito de Tomacorrientes Generales.";
+                    return "Térmica C2 Tomas (TUG C16): protege el circuito terminal de tomacorrientes de uso general.";
                 case ModuloTablero220V.PiaC3Taller:
-                    return "Termomagnética C3 (20A): protege el circuito de Taller / Carga Especial.";
+                    return "Térmica C3 Taller (TUE C20): protege el circuito terminal de tomacorrientes de uso especial.";
                 default:
-                    return "Módulo DIN de protección eléctrica 220 V ~ 50 Hz.";
+                    return "Módulo DIN de protección eléctrica 220 V ~ 50 Hz (AEA 90364).";
             }
         }
 
@@ -400,15 +504,15 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             if (borne == BorneMonofasicoId.BarraPE)
             {
-                return "Tierra física de protección (0 V): referencia segura verde-amarilla.";
+                return "Bornera de Puesta a Tierra (PAT / PE · 0 V): referencia segura verde-amarilla IRAM 2183.";
             }
 
             if (EvaluadorElectrico220V.EsBorneFase(borne))
             {
-                return "Borne de Fase L (Marrón · IRAM 2183): conduce 220 V~ respecto a Neutro o Tierra cuando está energizado.";
+                return "Borne de Fase L (Marrón · IRAM 2183): conduce 220 V~ respecto a Neutro o PAT cuando está energizado.";
             }
 
-            return "Borne de Neutro N (Celeste · IRAM 2183): retorno a ~0 V respecto a Tierra.";
+            return "Borne de Neutro N (Celeste · IRAM 2183): retorno a ~0 V respecto a la Bornera PAT / PE.";
         }
     }
 }

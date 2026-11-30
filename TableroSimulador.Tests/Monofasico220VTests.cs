@@ -431,27 +431,27 @@ namespace TableroSimulador.Tests
             Assert.Contains("L", p1);
             Assert.Contains("220", p1);
 
-            // Bajar PIA General y apretar botón T sin tensión: la pista debe explicar por qué no disparó
+            // Bajar ITM General y apretar botón Test (T) sin tensión: la pista debe explicar por qué no disparó
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Abajo);
             Assert.False(motor.PresionarBotonTestDiferencial());
             string pSinTension = ProveedorPistaCriterio220V.ObtenerPista(motor);
-            Assert.Contains("PIA General", pSinTension);
+            Assert.Contains("ITM General", pSinTension);
             Assert.Contains("220 V", pSinTension);
 
-            // Subir PIA General y completar tríada L-N, L-PE, N-PE
+            // Subir ITM General y completar tríada L-N, L-PAT, N-PAT
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
             motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
             motor.Medir(BorneMonofasicoId.PiaGeneral_EntradaN, BorneMonofasicoId.PiaGeneral_EntradaL);
-            Assert.Contains("PE", ProveedorPistaCriterio220V.ObtenerPista(motor));
+            Assert.Contains("PAT", ProveedorPistaCriterio220V.ObtenerPista(motor));
 
             motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaL);
             Assert.Contains("0 V", ProveedorPistaCriterio220V.ObtenerPista(motor));
 
             motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaGeneral_EntradaN);
-            Assert.Contains("botón azul T", ProveedorPistaCriterio220V.ObtenerPista(motor));
+            Assert.Contains("botón azul Test (T)", ProveedorPistaCriterio220V.ObtenerPista(motor));
 
             Assert.True(motor.PresionarBotonTestDiferencial());
-            Assert.Contains("Rearmá", ProveedorPistaCriterio220V.ObtenerPista(motor));
+            Assert.Contains("Restablecé", ProveedorPistaCriterio220V.ObtenerPista(motor));
 
             motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
             Assert.Contains("Dictamen", ProveedorPistaCriterio220V.ObtenerPista(motor));
@@ -470,7 +470,7 @@ namespace TableroSimulador.Tests
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Abajo);
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Abajo);
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Abajo);
-            Assert.Contains("rearmá el diferencial", ProveedorPistaCriterio220V.ObtenerPista(motor));
+            Assert.Contains("restablecé el disyuntor", ProveedorPistaCriterio220V.ObtenerPista(motor));
 
             motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
             Assert.Contains("C1", ProveedorPistaCriterio220V.ObtenerPista(motor));
@@ -494,7 +494,7 @@ namespace TableroSimulador.Tests
             motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_EntradaL);
             motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_SalidaL);
             string pCorte = ProveedorPistaCriterio220V.ObtenerPista(motor);
-            Assert.Contains("PIA General", pCorte);
+            Assert.Contains("ITM General", pCorte);
             Assert.Contains("0 V", pCorte);
 
             motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Abajo);

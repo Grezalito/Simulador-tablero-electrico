@@ -23,12 +23,23 @@ namespace TableroSimulador.Domain.Monofasico220V
         public bool CargaC2Activa { get; set; }
         public bool CargaC3Activa { get; set; }
         public EstadoLlave220V EstadoPiaC2 { get; set; }
+        public EstadoLlave220V EstadoPiaC3 { get; set; }
+        public bool BajoGeneralEnNivel0 { get; set; }
+        public bool SubioGeneralTrasCorteEnNivel0 { get; set; }
+        public bool ProboSelectividadC1EnNivel0 { get; set; }
+        public bool VerificoCeroVoltsLadoCargaConGeneralBaja { get; set; }
+        public bool MidioContinuidadConTableroEnCeroVolts { get; set; }
         public bool MidioFaseNeutro220V { get; set; }
         public bool MidioFaseTierra220V { get; set; }
         public bool MidioNeutroTierra0V { get; set; }
         public bool ProboBotonTestDiferencial { get; set; }
         public bool AplicoMetodoDescarte { get; set; }
         public int IntentosRearmeSinDescarte { get; set; }
+        public bool ComproboTensionNormalEnC1C2OC3Entrada { get; set; }
+        public bool VerificoComportamientoCortocircuitoC3 { get; set; }
+        public bool MidioC2SalidaLContraPAT220V { get; set; }
+        public bool MidioC2SalidaLContraSalidaN0V { get; set; }
+        public bool MidioC2ConNeutroEntrada220V { get; set; }
         public bool DiagnosticoC1ConTester { get; set; }
         public bool VerificoCeroVoltsAntesDeReemplazar { get; set; }
         public int VecesIntervencionSinVerificarCeroVolts { get; set; }
@@ -54,10 +65,16 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return DictamenTecnico220V.TableroSanoYProteccionesVerificadas;
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     return DictamenTecnico220V.FugaATierraAisladaEnC2Tomas;
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return DictamenTecnico220V.CortocircuitoAisladoEnC3Taller;
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return DictamenTecnico220V.NeutroCortadoEnSalidaC2Tomas;
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     return DictamenTecnico220V.TermicaC1DanadaReemplazadaConCorteSeguro;
                 default:
@@ -95,7 +112,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 aprobado = false;
                 estadoFinal = EstadoSimulacion.FallidaPorAccidente;
                 veredicto = "REPROBADO · ACCIDENTE ELÉCTRICO (Intervención con tensión activa)";
-                hallazgos.Add("✕ CRÍTICO: Intentaste reemplazar un módulo DIN con 220 V activos en su entrada.");
+                hallazgos.Add("✕ CRÍTICO: Intentaste reemplazar un módulo DIN con 220 V activos en su entrada (lado línea).");
             }
             else
             {
@@ -104,11 +121,11 @@ namespace TableroSimulador.Domain.Monofasico220V
                 if (ctx.VecesIntervencionSinVerificarCeroVolts > 0)
                 {
                     seguridad -= 45.0 * ctx.VecesIntervencionSinVerificarCeroVolts;
-                    hallazgos.Add("✕ Infracción grave: Reemplazaste un módulo sin verificar 0 V con el multímetro tras cortar la PIA General.");
+                    hallazgos.Add("✕ Infracción grave: Reemplazaste un módulo sin verificar 0 V con el multímetro tras bajar la ITM General C25.");
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada && ctx.VerificoCeroVoltsAntesDeReemplazar)
                 {
-                    hallazgos.Add("✓ Cortaste la PIA General y verificaste 0 V con el tester antes de cambiar C1.");
+                    hallazgos.Add("✓ Bajaste la ITM General C25 y verificaste 0 V con el tester antes de cambiar Térmica C1.");
                 }
 
                 if (ctx.VecesFusibleQuemado > 0)
@@ -139,16 +156,70 @@ namespace TableroSimulador.Domain.Monofasico220V
                     hallazgos.Add("✕ Penalización 'cambiapiezas': Reemplazaste " + ctx.VecesCambiapiezas + " módulo(s) que estaban sanos.");
                 }
 
-                if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones)
+                if (ctx.Escenario == EscenarioMonofasico220V.Nivel0_ExploracionYFlujo)
+                {
+                    if (!ctx.BajoGeneralEnNivel0 || !ctx.SubioGeneralTrasCorteEnNivel0)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Pendiente: Faltó probar el corte y retorno de tensión desde ITM General C25.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste el corte general (0 V) y retorno de 220 V desde la ITM General C25.");
+                    }
+
+                    if (!ctx.ProboSelectividadC1EnNivel0)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ Pendiente: Faltó probar selectividad bajando únicamente Térmica C1.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste la selectividad de circuitos terminales cortando solo Térmica C1.");
+                    }
+
+                    if (!ctx.ProboBotonTestDiferencial)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Pendiente: Faltó presionar el botón azul Test (T) del Disyuntor Diferencial.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Probaste el botón Test (T) del Disyuntor Diferencial y restableciste el servicio.");
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Nivel1_EscuelaMultimetro)
+                {
+                    if (!ctx.VerificoCeroVoltsLadoCargaConGeneralBaja)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Faltó bajar ITM General C25 y comprobar 0 V~ en el lado carga.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste ausencia de tensión (0 V~) en el lado carga con ITM General C25 baja.");
+                    }
+
+                    if (!ctx.MidioContinuidadConTableroEnCeroVolts)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Faltó medir Ω Continuidad entre entrada y salida de una llave con tablero en 0 V.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Mediste Ω Continuidad sobre una llave desenergizada (0 V) sin dañar el fusible.");
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones)
                 {
                     if (!ctx.ProboBotonTestDiferencial)
                     {
                         criterio -= 25.0;
-                        hallazgos.Add("✕ Pendiente: Faltó probar el disparo real del botón Test (T) del diferencial.");
+                        hallazgos.Add("✕ Pendiente: Faltó probar el disparo real del botón Test (T) del Disyuntor Diferencial.");
                     }
                     else
                     {
-                        hallazgos.Add("✓ Comprobaste el disparo real del diferencial usando el botón Test (T).");
+                        hallazgos.Add("✓ Comprobaste el disparo real del Disyuntor Diferencial usando el botón Test (T).");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica2_FugaTierraC2)
@@ -156,17 +227,71 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (ctx.IntentosRearmeSinDescarte > 0)
                     {
                         criterio -= Math.Min(45.0, 15.0 * ctx.IntentosRearmeSinDescarte);
-                        hallazgos.Add("✕ Intentaste rearmar el diferencial " + ctx.IntentosRearmeSinDescarte + " vez/veces con todas las seccionales arriba.");
+                        hallazgos.Add("✕ Intentaste restablecer el Disyuntor " + ctx.IntentosRearmeSinDescarte + " vez/veces con las 3 térmicas terminales arriba.");
                     }
 
                     if (ctx.AplicoMetodoDescarte)
                     {
-                        hallazgos.Add("✓ Aplicaste el método de descarte bajando las térmicas seccionales antes de rearmar el diferencial.");
+                        hallazgos.Add("✓ Aplicaste el método de descarte bajando las térmicas terminales antes de restablecer el Disyuntor.");
                     }
                     else
                     {
                         criterio -= 15.0;
-                        hallazgos.Add("✕ No aplicaste el método de descarte ordenado antes de rearmar el diferencial.");
+                        hallazgos.Add("✕ No aplicaste el método de descarte ordenado antes de restablecer el Disyuntor.");
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Practica4_CortocircuitoC3)
+                {
+                    if (!ctx.ComproboTensionNormalEnC1C2OC3Entrada)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ No verificaste con el tester la tensión de 220 V~ en C1/C2 o en la entrada de Térmica C3.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Confirmaste 220 V~ estables en la distribución y en C1 + C2 con el Disyuntor arriba.");
+                    }
+
+                    if (!ctx.VerificoComportamientoCortocircuitoC3)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ No verificaste la falla de cortocircuito en Térmica C3 antes de emitir dictamen.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste el disparo magnético selectivo en Térmica C3 (cortocircuito sin caída del Disyuntor).");
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Practica5_NeutroCortadoC2)
+                {
+                    if (!ctx.MidioC2SalidaLContraPAT220V)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Faltó medir C2.SalidaL contra Bornera PAT / PE para descubrir que hay 220 V~ vivos.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Detectaste fase viva (220 V~) midiendo C2.SalidaL contra Bornera PAT / PE.");
+                    }
+
+                    if (!ctx.MidioC2SalidaLContraSalidaN0V)
+                    {
+                        criterio -= 20.0;
+                        hallazgos.Add("✕ Faltó comprobar 0 V~ entre C2.SalidaL y C2.SalidaN (neutro flotante/abierto).");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Detectaste 0 V~ entre Salida L y Salida N de C2 confirmando neutro abierto.");
+                    }
+
+                    if (!ctx.MidioC2ConNeutroEntrada220V)
+                    {
+                        criterio -= 15.0;
+                        hallazgos.Add("✕ Faltó confirmar 220 V~ contra C2.EntradaN para acotar la falla a la salida de C2.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Confirmaste neutro sano en entrada de C2 (220 V~), acotando el corte al borne de salida.");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada)
@@ -174,17 +299,17 @@ namespace TableroSimulador.Domain.Monofasico220V
                     if (!ctx.DiagnosticoC1ConTester)
                     {
                         criterio -= 20.0;
-                        hallazgos.Add("✕ No registraste el seguimiento de tensión entrada/salida en C1 antes de intervenir.");
+                        hallazgos.Add("✕ No registraste el seguimiento de tensión entrada/salida en Térmica C1 antes de intervenir.");
                     }
                     else
                     {
-                        hallazgos.Add("✓ Confirmaste la falla oculta en C1 con el tester (220 V arriba / 0 V abajo).");
+                        hallazgos.Add("✓ Confirmaste la falla oculta en Térmica C1 con el tester (220 V en entrada / 0 V en salida).");
                     }
 
                     if (!ctx.FallaReparada)
                     {
                         criterio -= 35.0;
-                        hallazgos.Add("✕ La térmica C1 dañada no fue reemplazada antes de cerrar la orden.");
+                        hallazgos.Add("✕ La Térmica C1 dañada no fue reemplazada antes de cerrar la orden.");
                     }
                 }
 
@@ -205,27 +330,38 @@ namespace TableroSimulador.Domain.Monofasico220V
                     instrumental -= 40.0 * ctx.VecesFusibleQuemado;
                 }
 
-                if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones)
+                if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones
+                    || ctx.Escenario == EscenarioMonofasico220V.Nivel1_EscuelaMultimetro)
                 {
                     if (!ctx.MidioFaseNeutro220V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("✕ Faltó medir tensión Fase-Neutro (L-N = 220 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Fase–Neutro (L–N = 220 V~).");
                     }
                     if (!ctx.MidioFaseTierra220V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("✕ Faltó medir tensión Fase-Tierra (L-PE = 220 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Fase–PAT (L–PAT = 220 V~).");
                     }
                     if (!ctx.MidioNeutroTierra0V)
                     {
                         instrumental -= 20.0;
-                        hallazgos.Add("✕ Faltó medir tensión Neutro-Tierra (N-PE = 0 V~).");
+                        hallazgos.Add("✕ Faltó medir tensión Neutro–PAT (N–PAT = 0 V~).");
                     }
                     if (ctx.MidioFaseNeutro220V && ctx.MidioFaseTierra220V && ctx.MidioNeutroTierra0V)
                     {
-                        hallazgos.Add("✓ Mediciones normativas completas: L-N (220 V~), L-PE (220 V~) y N-PE (0 V~).");
+                        hallazgos.Add("✓ Mediciones normativas completas: L–N (220 V~), L–PAT (220 V~) y N–PAT (0 V~).");
                     }
+                    if (ctx.Escenario == EscenarioMonofasico220V.Nivel1_EscuelaMultimetro && !ctx.MidioContinuidadConTableroEnCeroVolts)
+                    {
+                        instrumental -= 20.0;
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Practica5_NeutroCortadoC2)
+                {
+                    if (!ctx.MidioC2SalidaLContraPAT220V) instrumental -= 25.0;
+                    if (!ctx.MidioC2SalidaLContraSalidaN0V) instrumental -= 25.0;
+                    if (!ctx.MidioC2ConNeutroEntrada220V) instrumental -= 20.0;
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica3_TermicaC1Danada)
                 {
@@ -278,7 +414,6 @@ namespace TableroSimulador.Domain.Monofasico220V
                 Math.Round(instrumental, 1),
                 Math.Round(eficiencia, 1));
 
-            // Asegurar metadatos contractuales v1.0 con simuladorId específico del Módulo 1
             MetadatosSesion metadatosContrato = new MetadatosSesion(
                 sesionId: ctx.Metadatos.SesionId,
                 simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
@@ -331,12 +466,28 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             switch (ctx.Escenario)
             {
+                case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return ctx.CargaC1Activa && ctx.CargaC2Activa && ctx.CargaC3Activa;
+
+                case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                    return (ctx.CargaC1Activa && ctx.CargaC2Activa && ctx.CargaC3Activa)
+                        || ctx.MidioContinuidadConTableroEnCeroVolts;
 
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     return ctx.EstadoPiaC2 == EstadoLlave220V.Abajo
                         && ctx.CargaC1Activa
+                        && !ctx.CargaC2Activa
+                        && ctx.CargaC3Activa;
+
+                case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
+                    return ctx.EstadoPiaC3 != EstadoLlave220V.Arriba
+                        && ctx.CargaC1Activa
+                        && ctx.CargaC2Activa
+                        && !ctx.CargaC3Activa;
+
+                case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
+                    return ctx.CargaC1Activa
                         && !ctx.CargaC2Activa
                         && ctx.CargaC3Activa;
 
@@ -354,11 +505,11 @@ namespace TableroSimulador.Domain.Monofasico220V
         private static List<ReglaDeOro> ConstruirHitosContrato(ContextoEvaluacion220V ctx)
         {
             List<ReglaDeOro> hitos = new List<ReglaDeOro>();
-            if (ctx.VerificoCeroVoltsAntesDeReemplazar || ctx.MidioFaseNeutro220V)
+            if (ctx.VerificoCeroVoltsAntesDeReemplazar || ctx.MidioFaseNeutro220V || ctx.MidioC2SalidaLContraPAT220V)
             {
                 hitos.Add(ReglaDeOro.VerificarAusenciaTension);
             }
-            if (ctx.FallaReparada || ctx.AplicoMetodoDescarte || ctx.ProboBotonTestDiferencial)
+            if (ctx.FallaReparada || ctx.AplicoMetodoDescarte || ctx.ProboBotonTestDiferencial || ctx.VerificoComportamientoCortocircuitoC3)
             {
                 hitos.Add(ReglaDeOro.CortarFuentesTension);
             }

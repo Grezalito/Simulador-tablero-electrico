@@ -5,9 +5,10 @@ using System.Collections.Generic;
 namespace TableroSimulador.Domain.Monofasico220V
 {
     /// <summary>
-    /// Evaluador eléctrico físico real de la topología monofásica 220 V ~ 50 Hz.
-    /// Propaga fase (220 V), neutro (0 V) y tierra física (PE 0 V) aguas arriba -> aguas abajo,
-    /// resuelve disparos instantáneos del diferencial por fuga y calcula caminos reales de continuidad.
+    /// Evaluador eléctrico físico real de la topología monofásica 220 V ~ 50 Hz (AEA 90364 / IRAM 2183).
+    /// Propaga Fase (220 V), Neutro (0 V) y Puesta a Tierra (PAT / PE 0 V) desde entrada (lado línea) hacia salida (lado carga),
+    /// resuelve disparos instantáneos del Disyuntor por fuga a tierra, disparos magnéticos selectivos de Térmica C3 por cortocircuito,
+    /// fallas de neutro cortado en C2 y contacto interno abierto en C1, además del grafo real de continuidad.
     /// </summary>
     public sealed class EvaluadorElectrico220V
     {
@@ -15,6 +16,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         public const int TotalBornes = 21;
 
         private readonly EstadoElectricoBorne[] _estadosBornes = new EstadoElectricoBorne[TotalBornes];
+        private readonly int[] _bufferUnionFind = new int[TotalBornes];
+
+        public bool UltimoDisparoDiferencial { get; private set; }
+        public bool UltimoDisparoCortocircuitoC3 { get; private set; }
 
         public EvaluadorElectrico220V()
         {
@@ -25,8 +30,8 @@ namespace TableroSimulador.Domain.Monofasico220V
         }
 
         /// <summary>
-        /// Evalúa la propagación eléctrica real del tablero.
-        /// Devuelve <c>true</c> si el interruptor diferencial disparó instantáneamente durante la evaluación por fuga a tierra.
+        /// Evalúa la propagación eléctrica real del tablero sin asignar memoria en el heap.
+        /// Devuelve <c>true</c> si se produjo un disparo automático (Disyuntor por fuga a tierra o Térmica C3 por cortocircuito).
         /// </summary>
         public bool Evaluar(
             Dictionary<ModuloTablero220V, EstadoLlave220V> llaves,
@@ -35,25 +40,26 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             if (llaves == null) throw new ArgumentNullException(nameof(llaves));
 
-            bool disparoDiferencial = false;
+            UltimoDisparoDiferencial = false;
+            UltimoDisparoCortocircuitoC3 = false;
 
-            // 1. Acometida de red (siempre 220 V L / 0 V N) y Barra PE física (siempre 0 V tierra)
+            // 1. Acometida de red (siempre 220 V L / 0 V N en entrada de ITM General) y Bornera PAT / PE física (siempre 0 V)
             EstablecerBorne(BorneMonofasicoId.PiaGeneral_EntradaL, true, false, false);
             EstablecerBorne(BorneMonofasicoId.PiaGeneral_EntradaN, false, true, false);
             EstablecerBorne(BorneMonofasicoId.BarraPE, false, false, true);
 
-            // 2. PIA General (C25)
+            // 2. ITM General C25
             bool generalArriba = llaves[ModuloTablero220V.PiaGeneral] == EstadoLlave220V.Arriba;
             EstablecerBorne(BorneMonofasicoId.PiaGeneral_SalidaL, generalArriba, false, false);
             EstablecerBorne(BorneMonofasicoId.PiaGeneral_SalidaN, false, generalArriba, false);
 
-            // 3. Cableado General -> Entrada Diferencial
+            // 3. Cableado ITM General -> Entrada Disyuntor Diferencial
             bool diffInL = generalArriba;
             bool diffInN = generalArriba;
             EstablecerBorne(BorneMonofasicoId.Diferencial_EntradaL, diffInL, false, false);
             EstablecerBorne(BorneMonofasicoId.Diferencial_EntradaN, false, diffInN, false);
 
-            // 4. Protección Diferencial (ID 40A / 30mA): disparo instantáneo si hay fuga a tierra activa en C2
+            // 4. Disyuntor Diferencial (ID 40A / 30mA): disparo instantáneo si hay fuga a tierra activa en C2
             bool diffArriba = llaves[ModuloTablero220V.Diferencial] == EstadoLlave220V.Arriba;
             bool c2Arriba = llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Arriba;
 
@@ -62,10 +68,10 @@ namespace TableroSimulador.Domain.Monofasico220V
             {
                 llaves[ModuloTablero220V.Diferencial] = EstadoLlave220V.Disparada;
                 diffArriba = false;
-                disparoDiferencial = true;
+                UltimoDisparoDiferencial = true;
             }
 
-            // 5. Salida Diferencial y Peine Superior hacia C1, C2 y C3
+            // 5. Salida Disyuntor Diferencial y peine de distribución hacia C1, C2 y C3
             bool busSupL = diffArriba && diffInL;
             bool busSupN = diffArriba && diffInN;
 
@@ -79,22 +85,31 @@ namespace TableroSimulador.Domain.Monofasico220V
             EstablecerBorne(BorneMonofasicoId.PiaC3_EntradaL, busSupL, false, false);
             EstablecerBorne(BorneMonofasicoId.PiaC3_EntradaN, false, busSupN, false);
 
-            // 6. PIA C1 Iluminación (C10): si tiene falla interna de contacto de fase, SalidaL queda abierta (0 V)
+            // 6. Térmica C1 Iluminación (IUG C10): si tiene contacto interno de fase abierto, SalidaL queda en 0 V
             bool c1Arriba = llaves[ModuloTablero220V.PiaC1Iluminacion] == EstadoLlave220V.Arriba;
             bool c1ContactoFaseSano = !(fallaActiva == TipoFalla220V.TermicaC1Danada && !fallaReparada);
             EstablecerBorne(BorneMonofasicoId.PiaC1_SalidaL, c1Arriba && c1ContactoFaseSano && busSupL, false, false);
             EstablecerBorne(BorneMonofasicoId.PiaC1_SalidaN, false, c1Arriba && busSupN, false);
 
-            // 7. PIA C2 Tomas (C16)
+            // 7. Térmica C2 Tomas (TUG C16): si el neutro está cortado en salida, SalidaL tiene 220 V pero SalidaN queda flotante
+            bool c2NeutroSano = !(fallaActiva == TipoFalla220V.NeutroCortadoC2 && !fallaReparada);
             EstablecerBorne(BorneMonofasicoId.PiaC2_SalidaL, c2Arriba && busSupL, false, false);
-            EstablecerBorne(BorneMonofasicoId.PiaC2_SalidaN, false, c2Arriba && busSupN, false);
+            EstablecerBorne(BorneMonofasicoId.PiaC2_SalidaN, false, c2Arriba && c2NeutroSano && busSupN, false);
 
-            // 8. PIA C3 Taller (C20)
+            // 8. Térmica C3 Taller (TUE C20): ante cortocircuito franco dispara instantáneamente solo C3 (Disyuntor NO salta)
             bool c3Arriba = llaves[ModuloTablero220V.PiaC3Taller] == EstadoLlave220V.Arriba;
+            if (fallaActiva == TipoFalla220V.CortocircuitoC3 && !fallaReparada
+                && busSupL && busSupN && c3Arriba)
+            {
+                llaves[ModuloTablero220V.PiaC3Taller] = EstadoLlave220V.Disparada;
+                c3Arriba = false;
+                UltimoDisparoCortocircuitoC3 = true;
+            }
+
             EstablecerBorne(BorneMonofasicoId.PiaC3_SalidaL, c3Arriba && busSupL, false, false);
             EstablecerBorne(BorneMonofasicoId.PiaC3_SalidaN, false, c3Arriba && busSupN, false);
 
-            return disparoDiferencial;
+            return UltimoDisparoDiferencial || UltimoDisparoCortocircuitoC3;
         }
 
         public EstadoElectricoBorne ObtenerEstadoBorne(BorneMonofasicoId borne)
@@ -106,6 +121,21 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             return _estadosBornes[indice];
+        }
+
+        /// <summary>
+        /// Calcula la diferencia de potencial alterna real (en V~) entre dos bornes del tablero.
+        /// </summary>
+        public double CalcularDiferenciaPotencial(BorneMonofasicoId borneA, BorneMonofasicoId borneB)
+        {
+            EstadoElectricoBorne eA = ObtenerEstadoBorne(borneA);
+            EstadoElectricoBorne eB = ObtenerEstadoBorne(borneB);
+
+            bool hay220V =
+                (eA.TieneFase && (eB.TieneNeutro || eB.EsTierra))
+                || (eB.TieneFase && (eA.TieneNeutro || eA.EsTierra));
+
+            return hay220V ? TensionNominalFaseVolts : 0.0;
         }
 
         public bool CargaC1Activa
@@ -150,7 +180,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 return true;
             }
 
-            int[] padre = new int[TotalBornes];
+            int[] padre = _bufferUnionFind;
             for (int i = 0; i < TotalBornes; i++)
             {
                 padre[i] = i;
@@ -194,13 +224,23 @@ namespace TableroSimulador.Domain.Monofasico220V
             if (llaves[ModuloTablero220V.PiaC2Tomas] == EstadoLlave220V.Arriba)
             {
                 Unir(padre, BorneMonofasicoId.PiaC2_EntradaL, BorneMonofasicoId.PiaC2_SalidaL);
-                Unir(padre, BorneMonofasicoId.PiaC2_EntradaN, BorneMonofasicoId.PiaC2_SalidaN);
+                bool c2NeutroSano = !(fallaActiva == TipoFalla220V.NeutroCortadoC2 && !fallaReparada);
+                if (c2NeutroSano)
+                {
+                    Unir(padre, BorneMonofasicoId.PiaC2_EntradaN, BorneMonofasicoId.PiaC2_SalidaN);
+                }
             }
 
             if (llaves[ModuloTablero220V.PiaC3Taller] == EstadoLlave220V.Arriba)
             {
                 Unir(padre, BorneMonofasicoId.PiaC3_EntradaL, BorneMonofasicoId.PiaC3_SalidaL);
                 Unir(padre, BorneMonofasicoId.PiaC3_EntradaN, BorneMonofasicoId.PiaC3_SalidaN);
+            }
+
+            // En cortocircuito franco en C3, el lado carga de C3 presenta camino directo entre Salida L y Salida N
+            if (fallaActiva == TipoFalla220V.CortocircuitoC3 && !fallaReparada)
+            {
+                Unir(padre, BorneMonofasicoId.PiaC3_SalidaL, BorneMonofasicoId.PiaC3_SalidaN);
             }
 
             return BuscarRaiz(padre, (int)borneA) == BuscarRaiz(padre, (int)borneB);
@@ -250,7 +290,7 @@ namespace TableroSimulador.Domain.Monofasico220V
         private void EstablecerBorne(BorneMonofasicoId borne, bool tieneFase, bool tieneNeutro, bool esTierra)
         {
             double potencial = tieneFase ? TensionNominalFaseVolts : 0.0;
-            _estadosBornes[(int)borne] = new EstadoElectricoBorne(borne, tieneFase, tieneNeutro, esTierra, potencial);
+            _estadosBornes[(int)borne].Actualizar(tieneFase, tieneNeutro, esTierra, potencial);
         }
 
         private static int BuscarRaiz(int[] padre, int x)
