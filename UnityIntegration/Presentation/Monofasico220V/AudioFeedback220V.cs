@@ -56,6 +56,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnAccidenteElectrico += ManejarAccidente;
                 _controlador.OnObjetivoCompletado += ManejarObjetivoCompletado;
                 _controlador.OnArmadoDinValidado += ManejarArmadoDinValidado;
+                _controlador.OnCortocircuitoPorCableado += ManejarCortocircuitoPorCableado;
+                _controlador.OnCableadoObraValidado += ManejarCableadoObraValidado;
                 _controlador.OnSesionFinalizada += ManejarSesionFinalizada;
             }
         }
@@ -70,6 +72,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnAccidenteElectrico -= ManejarAccidente;
                 _controlador.OnObjetivoCompletado -= ManejarObjetivoCompletado;
                 _controlador.OnArmadoDinValidado -= ManejarArmadoDinValidado;
+                _controlador.OnCortocircuitoPorCableado -= ManejarCortocircuitoPorCableado;
+                _controlador.OnCableadoObraValidado -= ManejarCableadoObraValidado;
                 _controlador.OnSesionFinalizada -= ManejarSesionFinalizada;
             }
 
@@ -209,6 +213,23 @@ namespace TableroSimulador.Presentation.Monofasico220V
             else
             {
                 Reproducir(_clipDisparoDiferencial, 0.55f);
+            }
+        }
+
+        private void ManejarCortocircuitoPorCableado(ResultadoValidacionCableado220V _)
+        {
+            Reproducir(_clipChispazoFusible, 0.95f);
+        }
+
+        private void ManejarCableadoObraValidado(ResultadoValidacionCableado220V resultado)
+        {
+            if (resultado.EsNormativamenteAprobado)
+            {
+                Reproducir(_clipObjetivoCompletado, 0.75f);
+            }
+            else if (!resultado.HayCortocircuito)
+            {
+                Reproducir(_clipDisparoDiferencial, 0.50f);
             }
         }
 

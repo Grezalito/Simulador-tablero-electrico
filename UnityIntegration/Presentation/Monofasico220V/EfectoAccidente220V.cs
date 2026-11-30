@@ -45,6 +45,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 _controlador.OnAccidenteElectrico += ManejarAccidente;
                 _controlador.OnFusibleQuemado += ManejarFusibleQuemado;
+                _controlador.OnCortocircuitoPorCableado += ManejarCortoCableado;
                 _controlador.OnSesionIniciada += ManejarInicioSesion;
             }
             DetenerTodo(true);
@@ -56,6 +57,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 _controlador.OnAccidenteElectrico -= ManejarAccidente;
                 _controlador.OnFusibleQuemado -= ManejarFusibleQuemado;
+                _controlador.OnCortocircuitoPorCableado -= ManejarCortoCableado;
                 _controlador.OnSesionIniciada -= ManejarInicioSesion;
             }
             DetenerTodo(true);
@@ -121,6 +123,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
         }
 
         private void ManejarFusibleQuemado(ResultadoMedicion _)
+        {
+            DispararVfx(false);
+        }
+
+        private void ManejarCortoCableado(ResultadoValidacionCableado220V _)
         {
             DispararVfx(false);
         }

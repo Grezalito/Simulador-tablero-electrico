@@ -14,7 +14,9 @@ namespace TableroSimulador.Presentation.Monofasico220V
         CuerpoModulo = 2,
         BorneMedicion = 3,
         MultimetroFisico3D = 4,
-        RanuraArmadoDin = 5
+        RanuraArmadoDin = 5,
+        BorneSalidaPatObra = 6,
+        PuntoAbrazoPinza = 7
     }
 
     /// <summary>
@@ -32,6 +34,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private static readonly Color ColorAnilloFase = new Color(0.84f, 0.44f, 0.16f, 1f);     // IRAM Marrón luminoso
         private static readonly Color ColorAnilloNeutro = new Color(0.16f, 0.72f, 0.98f, 1f);   // IRAM Celeste luminoso
         private static readonly Color ColorAnilloTierra = new Color(0.52f, 0.94f, 0.20f, 1f);   // IRAM Verde-Amarillo
+        private static readonly Color ColorOrigenCableadoCyan = new Color(0.10f, 0.95f, 1.0f, 1f);
+        private static readonly Color ColorPinzaAmarillo = new Color(1.0f, 0.76f, 0.14f, 1f);
 
         private sealed class EntradaRenderer
         {
@@ -52,6 +56,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private ModuloTablero220V _modulo = ModuloTablero220V.PiaGeneral;
         [SerializeField] private BorneMonofasicoId _borne = BorneMonofasicoId.BarraPE;
         [SerializeField] private int _indiceSlotDin = 0;
+        [SerializeField] private PuntoConexionObra220V _puntoConexionObra = PuntoConexionObra220V.BorneraPAT;
+        [SerializeField] private PuntoPinza220V _puntoPinza = PuntoPinza220V.CabeceraGeneral;
         [SerializeField] private TableroMonofasicoController? _controlador;
 
         [Header("Resaltado y Pads de Contacto")]
@@ -101,6 +107,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador != null)
             {
                 _controlador.OnHerramientaCambiada += ActualizarModoTesterBorne;
+                _controlador.OnEstadoTableroActualizado += ManejarEstadoActualizado;
                 ActualizarModoTesterBorne(_controlador.HerramientaActual);
             }
         }
@@ -117,6 +124,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador != null)
             {
                 _controlador.OnHerramientaCambiada -= ActualizarModoTesterBorne;
+                _controlador.OnEstadoTableroActualizado -= ManejarEstadoActualizado;
             }
 
             _hoverDesktop = false;
@@ -131,6 +139,27 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_tipoElemento == TipoElemento220V.RanuraArmadoDin)
             {
                 _controlador.InteractuarRanuraDin(_indiceSlotDin);
+                return;
+            }
+
+            if (_tipoElemento == TipoElemento220V.PuntoAbrazoPinza)
+            {
+                _controlador.MedirTramoConPinza(_puntoPinza);
+                return;
+            }
+
+            if (_controlador.ModoCableadoObraActivo)
+            {
+                if (_tipoElemento == TipoElemento220V.BorneMedicion)
+                {
+                    _controlador.InteractuarBorneEnCableado((PuntoConexionObra220V)(int)_borne);
+                    return;
+                }
+                if (_tipoElemento == TipoElemento220V.BorneSalidaPatObra)
+                {
+                    _controlador.InteractuarBorneEnCableado(_puntoConexionObra);
+                    return;
+                }
                 return;
             }
 
@@ -210,6 +239,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
                     return "Multímetro Digital CAT III 600V";
                 case TipoElemento220V.RanuraArmadoDin:
                     return "Ranura Riel DIN · POS " + (_indiceSlotDin + 1) + (_indiceSlotDin == 0 ? " (Entrada lado línea)" : string.Empty);
+                case TipoElemento220V.BorneSalidaPatObra:
+                    return "Bajada PAT / PE · " + ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(_puntoConexionObra);
+                case TipoElemento220V.PuntoAbrazoPinza:
+                    return "Tramo Fase (A~) · " + CatalogoCargas220V.ObtenerNombreTramoPinza(_puntoPinza);
                 default:
                     return name;
             }
@@ -230,6 +263,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
                     return "Instrumento de medición V~ 600V y Ω Continuidad con fusible de protección real.";
                 case TipoElemento220V.RanuraArmadoDin:
                     return "Posición de montaje en riel DIN Omega 35 mm según normativa AEA 90364.";
+                case TipoElemento220V.BorneSalidaPatObra:
+                    return "Terminal de puesta a tierra (PAT / PE) del circuito terminal (IRAM 2183 Verde-Amarillo >= 2,5 mm²).";
+                case TipoElemento220V.PuntoAbrazoPinza:
+                    return "Conductor de Fase L medible sin interrumpir el circuito mediante Pinza Amperométrica (A~).";
                 default:
                     return "Elemento interactuable del tablero monofásico 220 V.";
             }
@@ -237,6 +274,23 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
         public string ObtenerAccionTooltip(ModoHerramienta220V herramienta)
         {
+            if (_tipoElemento == TipoElemento220V.PuntoAbrazoPinza)
+            {
+                return "Clic izq.: Abrazar conductor con Pinza Amperométrica (A~)";
+            }
+
+            if (_controlador != null && _controlador.ModoCableadoObraActivo
+                && (_tipoElemento == TipoElemento220V.BorneMedicion || _tipoElemento == TipoElemento220V.BorneSalidaPatObra))
+            {
+                if (_controlador.BorneOrigenCableadoSeleccionado.HasValue)
+                {
+                    return "Clic izq.: Conectar cable "
+                        + ValidadorCableadoAEA.ObtenerEtiquetaColorIRAM(_controlador.ColorCableSeleccionado)
+                        + " (" + ValidadorCableadoAEA.ObtenerEtiquetaSeccion(_controlador.SeccionCableSeleccionada) + ")";
+                }
+                return "Clic izq.: Fijar como borne origen para tender cable (Etapa 2)";
+            }
+
             if (_tipoElemento == TipoElemento220V.RanuraArmadoDin)
             {
                 if (_controlador != null && _controlador.ModuloSeleccionadoParaArmado.HasValue)
@@ -289,15 +343,28 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
         }
 
+        private void ManejarEstadoActualizado()
+        {
+            if (_controlador != null)
+            {
+                ActualizarModoTesterBorne(_controlador.HerramientaActual);
+            }
+        }
+
         private void ActualizarModoTesterBorne(ModoHerramienta220V herramienta)
         {
-            if (_tipoElemento != TipoElemento220V.BorneMedicion) return;
+            if (_tipoElemento != TipoElemento220V.BorneMedicion && _tipoElemento != TipoElemento220V.BorneSalidaPatObra)
+            {
+                AplicarResaltado();
+                return;
+            }
 
-            bool modoTester = herramienta == ModoHerramienta220V.TesterMultimetro;
+            bool enCableado = _controlador != null && _controlador.ModoCableadoObraActivo;
+            bool mostrarPad = herramienta == ModoHerramienta220V.TesterMultimetro || enCableado;
             if (_padContactoTester != null)
             {
-                _padContactoTester.SetActive(modoTester);
-                if (!modoTester)
+                _padContactoTester.SetActive(mostrarPad);
+                if (!mostrarPad)
                 {
                     _padContactoTester.transform.localScale = _escalaPadBase;
                 }
@@ -305,19 +372,32 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             if (_sphereCollider != null && _radioEsferaBase > 0f)
             {
-                _sphereCollider.radius = modoTester ? _radioEsferaBase * _factorEscalaBorneTester : _radioEsferaBase;
+                _sphereCollider.radius = mostrarPad ? _radioEsferaBase * _factorEscalaBorneTester : _radioEsferaBase;
             }
             else if (_boxCollider != null)
             {
-                _boxCollider.size = modoTester ? _escalaColliderBase * _factorEscalaBorneTester : _escalaColliderBase;
+                _boxCollider.size = mostrarPad ? _escalaColliderBase * _factorEscalaBorneTester : _escalaColliderBase;
             }
 
             AplicarResaltado();
         }
 
+        private bool EsBorneOrigenCableadoActual()
+        {
+            if (_controlador == null || !_controlador.ModoCableadoObraActivo || !_controlador.BorneOrigenCableadoSeleccionado.HasValue)
+            {
+                return false;
+            }
+
+            PuntoConexionObra220V actual = _tipoElemento == TipoElemento220V.BorneSalidaPatObra
+                ? _puntoConexionObra
+                : (PuntoConexionObra220V)(int)_borne;
+            return _controlador.BorneOrigenCableadoSeleccionado.Value == actual;
+        }
+
         private Color ObtenerColorAnilloIRAM()
         {
-            if (_borne == BorneMonofasicoId.BarraPE)
+            if (_tipoElemento == TipoElemento220V.BorneSalidaPatObra || _borne == BorneMonofasicoId.BarraPE)
             {
                 return ColorAnilloTierra;
             }
@@ -362,11 +442,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_mpb == null) return;
 
             bool hover = _hoverDesktop || _hoverXR;
-            Color emisionExtra = hover
-                ? (_tipoElemento == TipoElemento220V.BorneMedicion
-                    ? ObtenerColorAnilloIRAM() * 0.85f
-                    : new Color(0.55f, 0.42f, 0.10f, 1f))
-                : Color.black;
+            bool esOrigenCableado = EsBorneOrigenCableadoActual();
+            Color emisionExtra = esOrigenCableado
+                ? ColorOrigenCableadoCyan * 1.45f
+                : (hover
+                    ? (_tipoElemento == TipoElemento220V.BorneMedicion || _tipoElemento == TipoElemento220V.BorneSalidaPatObra
+                        ? ObtenerColorAnilloIRAM() * 0.85f
+                        : (_tipoElemento == TipoElemento220V.PuntoAbrazoPinza
+                            ? ColorPinzaAmarillo * 1.35f
+                            : new Color(0.55f, 0.42f, 0.10f, 1f)))
+                    : (_tipoElemento == TipoElemento220V.PuntoAbrazoPinza
+                        ? ColorPinzaAmarillo * 0.55f
+                        : Color.black));
 
             for (int i = 0; i < _entradas.Count; i++)
             {
@@ -379,11 +466,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             if (_rendererPadContacto != null && _padContactoTester != null && _padContactoTester.activeSelf)
             {
-                Color colorIram = ObtenerColorAnilloIRAM();
-                _padContactoTester.transform.localScale = hover ? _escalaPadBase * _factorHoverPad : _escalaPadBase;
+                Color colorPad = esOrigenCableado ? ColorOrigenCableadoCyan : ObtenerColorAnilloIRAM();
+                _padContactoTester.transform.localScale = (hover || esOrigenCableado) ? _escalaPadBase * _factorHoverPad : _escalaPadBase;
                 _rendererPadContacto.GetPropertyBlock(_mpb);
-                _mpb.SetColor(BaseColorId, hover ? Color.Lerp(colorIram, Color.white, 0.35f) : colorIram);
-                _mpb.SetColor(EmissionColorId, colorIram * (hover ? 1.55f : 0.48f));
+                _mpb.SetColor(BaseColorId, (hover || esOrigenCableado) ? Color.Lerp(colorPad, Color.white, 0.35f) : colorPad);
+                _mpb.SetColor(EmissionColorId, colorPad * (esOrigenCableado ? 1.85f : (hover ? 1.55f : 0.48f)));
                 _rendererPadContacto.SetPropertyBlock(_mpb);
             }
         }

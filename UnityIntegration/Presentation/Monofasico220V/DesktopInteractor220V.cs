@@ -96,6 +96,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 _controlador.EstablecerHerramienta(ModoHerramienta220V.ReemplazarModulo);
             }
+            else if (teclado.digit4Key.wasPressedThisFrame || teclado.numpad4Key.wasPressedThisFrame)
+            {
+                _controlador.EstablecerHerramienta(ModoHerramienta220V.PinzaAmperometrica);
+            }
+            else if (teclado.cKey.wasPressedThisFrame && _hud != null)
+            {
+                _hud.AlternarPanelCargas();
+            }
+            else if (teclado.zKey.wasPressedThisFrame && _controlador.ModoCableadoObraActivo)
+            {
+                _controlador.DeshacerUltimoCableObra();
+            }
             else if (teclado.fKey.wasPressedThisFrame)
             {
                 _controlador.AlternarVisionFlujo220V();
@@ -184,6 +196,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
 
             bool modoTester = _controlador != null && _controlador.HerramientaActual == ModoHerramienta220V.TesterMultimetro;
+            bool modoCableado = _controlador != null && _controlador.ModoCableadoObraActivo;
+            bool modoPinza = _controlador != null && _controlador.HerramientaActual == ModoHerramienta220V.PinzaAmperometrica;
             ElementoInteractuable220V? primeroValido = null;
 
             for (int i = 0; i < cantidad; i++)
@@ -195,11 +209,19 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
                 if (primeroValido == null) primeroValido = elem;
 
+                if (modoPinza && elem.TipoElemento == TipoElemento220V.PuntoAbrazoPinza)
+                {
+                    return elem;
+                }
+                if (modoCableado && (elem.TipoElemento == TipoElemento220V.BorneMedicion || elem.TipoElemento == TipoElemento220V.BorneSalidaPatObra))
+                {
+                    return elem;
+                }
                 if (modoTester && elem.TipoElemento == TipoElemento220V.BorneMedicion)
                 {
                     return elem;
                 }
-                if (!modoTester && (elem.TipoElemento == TipoElemento220V.PalancaModulo || elem.TipoElemento == TipoElemento220V.BotonTestDiferencial))
+                if (!modoTester && !modoCableado && !modoPinza && (elem.TipoElemento == TipoElemento220V.PalancaModulo || elem.TipoElemento == TipoElemento220V.BotonTestDiferencial))
                 {
                     return elem;
                 }

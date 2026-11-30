@@ -201,11 +201,11 @@ namespace TableroSimulador.Editor
                 ColorTerracota,
                 "MÓDULO 01  ·  BAJA TENSIÓN MONOFÁSICA",
                 "Tablero Monofásico 220 V ~ 50 Hz\nTaller y Escuelas Técnicas",
-                "Entrenamiento práctico de armado normativo en riel DIN, uso seguro del multímetro digital y diagnóstico de fallas reales sobre topología AEA 90364 / IRAM 2183.",
-                "• 8 Niveles Progresivos: Exploración, Multímetro, Armado DIN, Protecciones y 4 fallas reales.\n\n" +
-                "• Física real: Disparo del Disyuntor (ID 30mA), cortocircuito C3, neutro cortado y térmica dañada.\n\n" +
-                "• Plantillas JSON institucionales: consignas y circuitos personalizables por escuela.\n\n" +
-                "• Validación positiva en vivo (✓), Flujo 220 V y Mini Unifilar AEA.",
+                "Entrenamiento práctico de obra completa en riel DIN con cableado AEA 90364, multímetro digital, pinza amperométrica y diagnóstico de fallas reales.",
+                "• 9 niveles progresivos + Cableado AEA + Pinza Amperométrica: Obra 1B en 3 etapas, protecciones y 5 fallas reales.\n\n" +
+                "• Física real: Corriente (Kirchhoff), curva de sobrecarga térmica progresiva, cortocircuito, fuga 30 mA y neutro cortado.\n\n" +
+                "• Plantillas JSON institucionales y exportación de Radiografía de Obra AI-Ready + Telemetría JSON v1.0.\n\n" +
+                "• Validación positiva en vivo (✓), Panel de Cargas [C], Flujo 220 V y Mini Unifilar AEA.",
                 "Ingresar a Módulo 1");
 
             // TARJETA 2 — MÓDULO 2 (380 V · 5 Reglas de Oro)

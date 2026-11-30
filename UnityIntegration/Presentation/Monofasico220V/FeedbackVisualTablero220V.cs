@@ -40,8 +40,15 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private static readonly Color ColorRanuraEsperandoBase = new Color(0.20f, 0.58f, 0.76f, 1f);
         private static readonly Color EmisionRanuraEsperando = new Color(0.15f, 0.65f, 0.88f, 1f);
         private static readonly float[] PosicionesXSlotsDin = new float[] { -0.20f, -0.10f, 0.00f, 0.10f, 0.20f };
+        private static readonly string[] LecturasFluctuacion220V = new string[]
+        {
+            "219,3 V~", "219,8 V~", "220,2 V~", "220,6 V~", "220,9 V~",
+            "220,4 V~", "219,9 V~", "219,5 V~", "219,1 V~"
+        };
 
         private const int SegmentosCableSonda = 10;
+        private const int SegmentosCableObra = 14;
+        private const float IntervaloFluctuacionLcd = 0.40f;
 
         [Header("Controlador")]
         [SerializeField] private TableroMonofasicoController? _controlador;
@@ -52,6 +59,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Renderer[] _ventanasEstado = new Renderer[5];
         [SerializeField] private Transform? _botonTestVisual;
         [SerializeField] private Text? _textoEstadoDiferencial;
+        [SerializeField] private Text? _textoEtiquetaModuloGeneral;
         [SerializeField] private Text? _textoEtiquetaModuloC1;
         [SerializeField] private Text? _textoEtiquetaModuloC2;
         [SerializeField] private Text? _textoEtiquetaModuloC3;
@@ -60,10 +68,21 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private float _anguloDisparadaX = 12f;
         [SerializeField] private float _velocidadPalanca = 15f;
 
-        [Header("Armado Normativo DIN (Nivel 1B)")]
+        [Header("Armado Normativo DIN y Cableado Interactivo 3D (Nivel 1B)")]
         [SerializeField] private GameObject? _raizCableadoCurvo;
         [SerializeField] private GameObject? _raizRanurasArmadoDin;
         [SerializeField] private Renderer[] _renderersRanurasDin = new Renderer[5];
+        [SerializeField] private LineRenderer[] _poolCablesObra = new LineRenderer[24];
+        [SerializeField] private Transform[] _puntosSalidaPatObra = new Transform[3];
+        [SerializeField] private GameObject[] _objetosSalidaPatObra = new GameObject[3];
+        [SerializeField] private Material? _matCableMarron;
+        [SerializeField] private Material? _matCableCeleste;
+        [SerializeField] private Material? _matCablePat;
+
+        [Header("Pinza Amperométrica 3D (A~)")]
+        [SerializeField] private Transform? _indicadorMordazaPinza3D;
+        [SerializeField] private Transform[] _puntosPinza3D = new Transform[4];
+        [SerializeField] private GameObject[] _objetosPuntoPinza = new GameObject[4];
 
         [Header("3 Testigos de Carga (C1 Luces, C2 Tomas, C3 Taller)")]
         [SerializeField] private Renderer? _testigoCargaC1;
@@ -102,11 +121,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
         private readonly Quaternion[] _rotacionesObjetivo = new Quaternion[5];
         private readonly Vector3[] _bufferPuntosCable = new Vector3[SegmentosCableSonda];
+        private readonly Vector3[] _bufferPuntosCableObra = new Vector3[SegmentosCableObra];
         private Quaternion _rotacionObjetivoPerilla = Quaternion.identity;
         private MaterialPropertyBlock? _mpb;
         private Vector3 _posBaseBotonTest;
         private bool _posBaseBotonGuardada;
         private float _tiempoPulsoBotonTest;
+        private float _timerFluctuacionLcd;
+        private int _indiceFluctuacionLcd;
 
         private void Awake()
         {
@@ -169,6 +191,28 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _tiempoPulsoBotonTest = Mathf.Max(0f, _tiempoPulsoBotonTest - Time.deltaTime);
                 float hunde = Mathf.Sin((_tiempoPulsoBotonTest / 0.16f) * Mathf.PI) * 0.0045f;
                 _botonTestVisual.localPosition = _posBaseBotonTest + new Vector3(0f, 0f, hunde);
+            }
+
+            // Micro-fluctuación visual realista Zero-GC en el LCD 3D del multímetro cuando mide 220 V~
+            if (_controlador != null && _textoLcdMultimetro3D != null)
+            {
+                EstadoMultimetro m = _controlador.Multimetro;
+                if (!m.FusibleQuemado
+                    && m.ModoActual == ModoMultimetro.VoltajeAC
+                    && m.PuntaNegraFijada.HasValue
+                    && m.PuntaRojaActual.HasValue
+                    && m.UltimaMedicion != null
+                    && m.UltimaMedicion.VoltajeMedido.HasValue
+                    && m.UltimaMedicion.VoltajeMedido.Value >= 200.0)
+                {
+                    _timerFluctuacionLcd += Time.unscaledDeltaTime;
+                    if (_timerFluctuacionLcd >= IntervaloFluctuacionLcd)
+                    {
+                        _timerFluctuacionLcd = 0f;
+                        _indiceFluctuacionLcd = (_indiceFluctuacionLcd + 1) % LecturasFluctuacion220V.Length;
+                        _textoLcdMultimetro3D.text = LecturasFluctuacion220V[_indiceFluctuacionLcd];
+                    }
+                }
             }
         }
 
@@ -235,6 +279,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             SincronizarFlujo220V();
             SincronizarMultimetro3D();
+            SincronizarCablesObra3D();
+            SincronizarPinza3D();
 
             Vector3 origenNegra = _jackComMultimetro3D != null ? _jackComMultimetro3D.position : _anclajeCableNegra;
             Vector3 origenRoja = _jackVOhmMultimetro3D != null ? _jackVOhmMultimetro3D.position : _anclajeCableRoja;
@@ -248,13 +294,28 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador == null) return;
 
             bool enArmado = _controlador.ModoArmadoDinActivo;
-            if (_raizCableadoCurvo != null && _raizCableadoCurvo.activeSelf == enArmado)
+            bool enCableado = _controlador.ModoCableadoObraActivo;
+            bool usarCablesObraPropios = _controlador.Motor.ModoObraCompleta1BActivo && (enCableado || _controlador.Motor.CableadoObraValidado);
+            bool mostrarCableadoFijo = !enArmado && !usarCablesObraPropios;
+
+            if (_raizCableadoCurvo != null && _raizCableadoCurvo.activeSelf != mostrarCableadoFijo)
             {
-                _raizCableadoCurvo.SetActive(!enArmado);
+                _raizCableadoCurvo.SetActive(mostrarCableadoFijo);
             }
             if (_raizRanurasArmadoDin != null && _raizRanurasArmadoDin.activeSelf != enArmado)
             {
                 _raizRanurasArmadoDin.SetActive(enArmado);
+            }
+
+            if (_objetosSalidaPatObra != null)
+            {
+                for (int i = 0; i < _objetosSalidaPatObra.Length; i++)
+                {
+                    if (_objetosSalidaPatObra[i] != null && _objetosSalidaPatObra[i].activeSelf != enCableado)
+                    {
+                        _objetosSalidaPatObra[i].SetActive(enCableado);
+                    }
+                }
             }
 
             // Posicionar y mostrar/ocultar los 5 módulos DIN según las ranuras asignadas
@@ -319,13 +380,27 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 }
             }
 
-            // Adaptar etiquetas 3D de testigos inferiores y módulos C1/C2/C3 a la plantilla JSON activa
+            // Adaptar etiquetas 3D de testigos inferiores y módulos C1/C2/C3 a la plantilla JSON activa o calibres elegidos en Obra 1B
             string nomC1 = _controlador.ObtenerNombreCircuito(1).ToUpperInvariant();
-            string calC1 = _controlador.ObtenerCalibreCircuito(1).ToUpperInvariant();
+            string calC1 = _controlador.Motor.ModoObraCompleta1BActivo
+                ? "IUG " + _controlador.Motor.ObtenerCalibreSeleccionado(ModuloTablero220V.PiaC1Iluminacion)
+                : _controlador.ObtenerCalibreCircuito(1).ToUpperInvariant();
             string nomC2 = _controlador.ObtenerNombreCircuito(2).ToUpperInvariant();
-            string calC2 = _controlador.ObtenerCalibreCircuito(2).ToUpperInvariant();
+            string calC2 = _controlador.Motor.ModoObraCompleta1BActivo
+                ? "TUG " + _controlador.Motor.ObtenerCalibreSeleccionado(ModuloTablero220V.PiaC2Tomas)
+                : _controlador.ObtenerCalibreCircuito(2).ToUpperInvariant();
             string nomC3 = _controlador.ObtenerNombreCircuito(3).ToUpperInvariant();
-            string calC3 = _controlador.ObtenerCalibreCircuito(3).ToUpperInvariant();
+            string calC3 = _controlador.Motor.ModoObraCompleta1BActivo
+                ? "TUE " + _controlador.Motor.ObtenerCalibreSeleccionado(ModuloTablero220V.PiaC3Taller)
+                : _controlador.ObtenerCalibreCircuito(3).ToUpperInvariant();
+
+            if (_textoEtiquetaModuloGeneral != null)
+            {
+                string calGen = _controlador.Motor.ModoObraCompleta1BActivo
+                    ? _controlador.Motor.ObtenerCalibreSeleccionado(ModuloTablero220V.PiaGeneral).ToString()
+                    : "C25";
+                _textoEtiquetaModuloGeneral.text = "ITM GENERAL\n" + calGen + " · 220V~";
+            }
 
             if (_textoNombreTestigoC1 != null) _textoNombreTestigoC1.text = "C1 " + nomC1 + " (" + calC1 + ")";
             if (_textoNombreTestigoC2 != null) _textoNombreTestigoC2.text = "C2 " + nomC2 + " (" + calC2 + ")";
@@ -334,6 +409,131 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_textoEtiquetaModuloC1 != null) _textoEtiquetaModuloC1.text = "TÉRMICA C1\n" + nomC1 + " · " + calC1;
             if (_textoEtiquetaModuloC2 != null) _textoEtiquetaModuloC2.text = "TÉRMICA C2\n" + nomC2 + " · " + calC2;
             if (_textoEtiquetaModuloC3 != null) _textoEtiquetaModuloC3.text = "TÉRMICA C3\n" + nomC3 + " · " + calC3;
+        }
+
+        private void SincronizarCablesObra3D()
+        {
+            if (_controlador == null || _poolCablesObra == null || _poolCablesObra.Length == 0) return;
+
+            bool mostrar = _controlador.Motor.ModoObraCompleta1BActivo && !_controlador.ModoArmadoDinActivo;
+            System.Collections.Generic.IReadOnlyList<ConexionCable220V> cables = _controlador.Motor.CablesObraActuales;
+            int activos = mostrar ? Mathf.Min(cables.Count, _poolCablesObra.Length) : 0;
+
+            for (int i = 0; i < _poolCablesObra.Length; i++)
+            {
+                LineRenderer? lr = _poolCablesObra[i];
+                if (lr == null) continue;
+
+                if (i >= activos)
+                {
+                    if (lr.gameObject.activeSelf) lr.gameObject.SetActive(false);
+                    continue;
+                }
+
+                ConexionCable220V cable = cables[i];
+                if (!IntentarObtenerPosicionPuntoObra(cable.Origen, out Vector3 p0)
+                    || !IntentarObtenerPosicionPuntoObra(cable.Destino, out Vector3 p3))
+                {
+                    if (lr.gameObject.activeSelf) lr.gameObject.SetActive(false);
+                    continue;
+                }
+
+                if (!lr.gameObject.activeSelf) lr.gameObject.SetActive(true);
+
+                float grosor = cable.Seccion == SeccionConductorMm2.Seccion4_0
+                    ? 0.0076f
+                    : (cable.Seccion == SeccionConductorMm2.Seccion2_5 ? 0.0058f : 0.0042f);
+                lr.startWidth = grosor;
+                lr.endWidth = grosor;
+
+                Material? mat = cable.Color == ColorConductorIRAM.MarronFase
+                    ? _matCableMarron
+                    : (cable.Color == ColorConductorIRAM.CelesteNeutro ? _matCableCeleste : _matCablePat);
+                if (mat != null && lr.sharedMaterial != mat)
+                {
+                    lr.sharedMaterial = mat;
+                }
+
+                float arcoZ = -0.022f - (i % 5) * 0.0055f;
+                float desvY = ((i % 3) - 1) * 0.012f;
+                Vector3 medio = (p0 + p3) * 0.5f;
+                Vector3 p1 = Vector3.Lerp(p0, medio, 0.55f) + new Vector3(0f, desvY, arcoZ);
+                Vector3 p2 = Vector3.Lerp(medio, p3, 0.45f) + new Vector3(0f, desvY, arcoZ);
+
+                for (int s = 0; s < SegmentosCableObra; s++)
+                {
+                    float t = s / (float)(SegmentosCableObra - 1);
+                    float u = 1f - t;
+                    _bufferPuntosCableObra[s] = (u * u * u) * p0
+                        + (3f * u * u * t) * p1
+                        + (3f * u * t * t) * p2
+                        + (t * t * t) * p3;
+                }
+
+                lr.positionCount = SegmentosCableObra;
+                lr.SetPositions(_bufferPuntosCableObra);
+            }
+        }
+
+        private bool IntentarObtenerPosicionPuntoObra(PuntoConexionObra220V punto, out Vector3 posicion)
+        {
+            int idx = (int)punto;
+            if (idx >= 0 && idx < _puntosBornes.Length && _puntosBornes[idx] != null)
+            {
+                posicion = _puntosBornes[idx].position;
+                return true;
+            }
+
+            if (idx >= 21 && idx <= 23)
+            {
+                int patIdx = idx - 21;
+                if (_puntosSalidaPatObra != null && patIdx < _puntosSalidaPatObra.Length && _puntosSalidaPatObra[patIdx] != null)
+                {
+                    posicion = _puntosSalidaPatObra[patIdx].position;
+                    return true;
+                }
+            }
+
+            posicion = Vector3.zero;
+            return false;
+        }
+
+        private void SincronizarPinza3D()
+        {
+            if (_controlador == null) return;
+
+            bool modoPinza = _controlador.SesionActiva
+                && !_controlador.ModoArmadoDinActivo
+                && !_controlador.ModoCableadoObraActivo
+                && _controlador.HerramientaActual == ModoHerramienta220V.PinzaAmperometrica;
+
+            if (_objetosPuntoPinza != null)
+            {
+                for (int i = 0; i < _objetosPuntoPinza.Length; i++)
+                {
+                    if (_objetosPuntoPinza[i] != null && _objetosPuntoPinza[i].activeSelf != modoPinza)
+                    {
+                        _objetosPuntoPinza[i].SetActive(modoPinza);
+                    }
+                }
+            }
+
+            if (_indicadorMordazaPinza3D != null)
+            {
+                PuntoPinza220V? p = _controlador.Motor.PuntoPinzaActual;
+                bool mostrarMordaza = modoPinza && p.HasValue && (int)p.Value >= 0 && (int)p.Value < _puntosPinza3D.Length && _puntosPinza3D[(int)p.Value] != null;
+                if (_indicadorMordazaPinza3D.gameObject.activeSelf != mostrarMordaza)
+                {
+                    _indicadorMordazaPinza3D.gameObject.SetActive(mostrarMordaza);
+                }
+
+                if (mostrarMordaza && p.HasValue)
+                {
+                    Transform objetivo = _puntosPinza3D[(int)p.Value];
+                    _indicadorMordazaPinza3D.position = objetivo.position;
+                    _indicadorMordazaPinza3D.rotation = objetivo.rotation;
+                }
+            }
         }
 
         private void SincronizarFlujo220V()

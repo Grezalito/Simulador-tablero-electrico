@@ -11,7 +11,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
     {
         ManoOperar = 1,
         TesterMultimetro = 2,
-        ReemplazarModulo = 3
+        ReemplazarModulo = 3,
+        PinzaAmperometrica = 4
     }
 
     /// <summary>
@@ -32,21 +33,30 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private PlantillaEscenario220V? _ultimaPlantilla;
         private ModoSimulacion _ultimoModo = ModoSimulacion.Guiado;
         private string _ultimaRutaJson = string.Empty;
+        private string _ultimaRutaRadiografiaJson = string.Empty;
         private bool _visionFlujo220VActiva;
         private ModuloTablero220V? _moduloSeleccionadoParaArmado;
+        private ColorConductorIRAM _colorCableSeleccionado = ColorConductorIRAM.MarronFase;
+        private SeccionConductorMm2 _seccionCableSeleccionada = SeccionConductorMm2.Seccion4_0;
+        private PuntoConexionObra220V? _borneOrigenCableadoSeleccionado;
 
         public MotorTableroMonofasico Motor => _motor;
         public ModoHerramienta220V HerramientaActual => _herramientaActual;
         public bool SesionActiva => _motor.SesionActiva;
         public EscenarioMonofasico220V EscenarioActual => _motor.EscenarioActual;
         public ModoSimulacion ModoActual => _motor.ModoActual;
-        public bool ModoArmadoDinActivo => _motor.SesionActiva && _motor.RequiereArmadoDin && !_motor.ArmadoDinValidado;
+        public bool ModoArmadoDinActivo => _motor.SesionActiva && _motor.RequiereArmadoDin && _motor.EtapaObra1BActual == EtapaObra1B.Etapa1_SeleccionYMontajeDin;
+        public bool ModoCableadoObraActivo => _motor.SesionActiva && _motor.RequiereArmadoDin && _motor.EtapaObra1BActual == EtapaObra1B.Etapa2_CableadoPuntoAPunto;
         public ModuloTablero220V? ModuloSeleccionadoParaArmado => _moduloSeleccionadoParaArmado;
+        public ColorConductorIRAM ColorCableSeleccionado => _colorCableSeleccionado;
+        public SeccionConductorMm2 SeccionCableSeleccionada => _seccionCableSeleccionada;
+        public PuntoConexionObra220V? BorneOrigenCableadoSeleccionado => _borneOrigenCableadoSeleccionado;
         public PlantillaValidada220V? PlantillaActiva => _motor.PlantillaActiva;
-        public bool VisionFlujo220VActiva => _visionFlujo220VActiva && _motor.ModoActual == ModoSimulacion.Guiado && !ModoArmadoDinActivo;
+        public bool VisionFlujo220VActiva => _visionFlujo220VActiva && _motor.ModoActual == ModoSimulacion.Guiado && !ModoArmadoDinActivo && !ModoCableadoObraActivo;
         public EstadoMultimetro Multimetro => _motor.Multimetro;
         public ResultadoEvaluacion220V? UltimoResultado => _motor.UltimoResultado;
         public string UltimaRutaJson => _ultimaRutaJson;
+        public string UltimaRutaRadiografiaJson => _ultimaRutaRadiografiaJson;
         public double SegundosTranscurridos => _motor.SegundosTranscurridos;
         public bool CargaC1Activa => _motor.CargaC1Activa;
         public bool CargaC2Activa => _motor.CargaC2Activa;
@@ -66,6 +76,12 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
         public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
         public event Action<ResultadoValidacionArmadoDin>? OnArmadoDinValidado;
+        public event Action<EtapaObra1B>? OnEtapaObra1BCambiada;
+        public event Action? OnCableadoObraModificado;
+        public event Action<ResultadoValidacionCableado220V>? OnCableadoObraValidado;
+        public event Action<ResultadoValidacionCableado220V>? OnCortocircuitoPorCableado;
+        public event Action<ModuloTablero220V>? OnDisparoPorSobrecargaTermica;
+        public event Action<ResultadoPinzaAmperometrica>? OnPinzaMedicionRealizada;
         public event Action<ResultadoEvaluacion220V, string>? OnSesionFinalizada;
         public event Action<string, Color>? OnMensajeFeedback;
         public event Action<string, bool>? OnPistaSolicitada;
@@ -88,6 +104,12 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnAccidenteElectrico += ManejarAccidenteElectrico;
             _motor.OnObjetivoCompletado += ManejarObjetivoCompletado;
             _motor.OnArmadoDinValidado += ManejarArmadoDinValidado;
+            _motor.OnEtapaObra1BCambiada += ManejarEtapaObra1BCambiada;
+            _motor.OnCableadoObraModificado += ManejarCableadoObraModificado;
+            _motor.OnCableadoObraValidado += ManejarCableadoObraValidado;
+            _motor.OnCortocircuitoPorCableado += ManejarCortocircuitoPorCableado;
+            _motor.OnDisparoPorSobrecargaTermica += ManejarDisparoPorSobrecargaTermica;
+            _motor.OnPinzaMedicionRealizada += ManejarPinzaMedicionRealizada;
             _motor.OnSesionFinalizada += ManejarSesionFinalizada;
         }
 
@@ -101,7 +123,21 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnAccidenteElectrico -= ManejarAccidenteElectrico;
             _motor.OnObjetivoCompletado -= ManejarObjetivoCompletado;
             _motor.OnArmadoDinValidado -= ManejarArmadoDinValidado;
+            _motor.OnEtapaObra1BCambiada -= ManejarEtapaObra1BCambiada;
+            _motor.OnCableadoObraModificado -= ManejarCableadoObraModificado;
+            _motor.OnCableadoObraValidado -= ManejarCableadoObraValidado;
+            _motor.OnCortocircuitoPorCableado -= ManejarCortocircuitoPorCableado;
+            _motor.OnDisparoPorSobrecargaTermica -= ManejarDisparoPorSobrecargaTermica;
+            _motor.OnPinzaMedicionRealizada -= ManejarPinzaMedicionRealizada;
             _motor.OnSesionFinalizada -= ManejarSesionFinalizada;
+        }
+
+        private void Update()
+        {
+            if (_motor.SesionActiva && !ModoArmadoDinActivo && !ModoCableadoObraActivo)
+            {
+                _motor.AvanzarTiempo(Time.deltaTime);
+            }
         }
 
         private void Start()
@@ -125,16 +161,26 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _ultimoModo = modo;
             _ultimosMetadatos = metadatos;
             _ultimaRutaJson = string.Empty;
+            _ultimaRutaRadiografiaJson = string.Empty;
             _moduloSeleccionadoParaArmado = null;
+            _borneOrigenCableadoSeleccionado = null;
+            _colorCableSeleccionado = ColorConductorIRAM.MarronFase;
+            _seccionCableSeleccionada = SeccionConductorMm2.Seccion4_0;
 
             _motor.IniciarSesion(escenario, metadatos, modo);
+            if (escenario == EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN)
+            {
+                _motor.HabilitarCableadoInteractivoObra1B();
+            }
             // En Nivel 1 arranca en Off para que el alumno practique seleccionar V~ 600V; en el resto arranca listo en V~ 600V
             if (escenario != EscenarioMonofasico220V.Nivel1_EscuelaMultimetro)
             {
                 _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
             }
 
-            _herramientaActual = ModoHerramienta220V.ManoOperar;
+            _herramientaActual = escenario == EscenarioMonofasico220V.Nivel7_SobrecargaYPinzaAmperometrica
+                ? ModoHerramienta220V.PinzaAmperometrica
+                : ModoHerramienta220V.ManoOperar;
             _visionFlujo220VActiva = modo == ModoSimulacion.Guiado && escenario == EscenarioMonofasico220V.Nivel0_ExploracionYFlujo;
 
             OnHerramientaCambiada?.Invoke(_herramientaActual);
@@ -322,18 +368,183 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             if (!ModoArmadoDinActivo) return;
 
-            ResultadoValidacionArmadoDin res = _motor.ValidarArmadoDinActual();
+            ResultadoValidacionArmadoDin res = _motor.ModoObraCompleta1BActivo
+                ? _motor.ConfirmarMontajeYPasarACableado()
+                : _motor.ValidarArmadoDinActual();
+
             if (res.EsValido)
             {
                 _moduloSeleccionadoParaArmado = null;
+                string msg = _motor.ModoObraCompleta1BActivo
+                    ? "✓ Etapa 1 aprobada. Pasás a Etapa 2: elegí Color IRAM + Sección y hacé clic en Borne Origen → Borne Destino."
+                    : res.ResumenTecnico + " Ahora energizá las llaves y probá el botón Test (T).";
+                OnMensajeFeedback?.Invoke(msg, EstiloHud.Exito);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke(res.ResumenTecnico, EstiloHud.Peligro);
+            }
+        }
+
+        public void CiclarCalibreModuloObra1B(ModuloTablero220V modulo)
+        {
+            if (!ModoArmadoDinActivo || modulo == ModuloTablero220V.Diferencial) return;
+
+            CalibreTermica220V actual = _motor.ObtenerCalibreSeleccionado(modulo);
+            CalibreTermica220V siguiente = actual == CalibreTermica220V.C10
+                ? CalibreTermica220V.C16
+                : (actual == CalibreTermica220V.C16
+                    ? CalibreTermica220V.C20
+                    : (actual == CalibreTermica220V.C20 ? CalibreTermica220V.C25 : CalibreTermica220V.C10));
+
+            _motor.SeleccionarCalibreModulo(modulo, siguiente);
+            OnMensajeFeedback?.Invoke(
+                "Calibre elegido para " + ObtenerNombreModuloDinamico(modulo) + ": " + siguiente + ".",
+                EstiloHud.Acento);
+        }
+
+        public void SeleccionarColorCableado(ColorConductorIRAM color)
+        {
+            _colorCableSeleccionado = color;
+            OnMensajeFeedback?.Invoke(
+                "Color IRAM 2183 seleccionado: " + ValidadorCableadoAEA.ObtenerEtiquetaColorIRAM(color) + ".",
+                EstiloHud.Acento);
+            OnEstadoTableroActualizado?.Invoke();
+        }
+
+        public void SeleccionarSeccionCableado(SeccionConductorMm2 seccion)
+        {
+            _seccionCableSeleccionada = seccion;
+            OnMensajeFeedback?.Invoke(
+                "Sección seleccionada: " + ValidadorCableadoAEA.ObtenerEtiquetaSeccion(seccion)
+                    + " (Iz = " + ValidadorCableadoAEA.ObtenerCorrienteAdmisible(seccion) + " A).",
+                EstiloHud.Acento);
+            OnEstadoTableroActualizado?.Invoke();
+        }
+
+        public void InteractuarBorneEnCableado(PuntoConexionObra220V punto)
+        {
+            if (!ModoCableadoObraActivo) return;
+
+            if (!_borneOrigenCableadoSeleccionado.HasValue)
+            {
+                _borneOrigenCableadoSeleccionado = punto;
                 OnMensajeFeedback?.Invoke(
-                    res.ResumenTecnico + " Ahora energizá las llaves y probá el botón Test (T).",
+                    "Borne origen fijado: " + ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(punto)
+                        + ". Hacé clic en el borne destino para tender el cable.",
+                    EstiloHud.Acento);
+                OnEstadoTableroActualizado?.Invoke();
+                return;
+            }
+
+            PuntoConexionObra220V origen = _borneOrigenCableadoSeleccionado.Value;
+            if (origen == punto)
+            {
+                _borneOrigenCableadoSeleccionado = null;
+                OnMensajeFeedback?.Invoke("Selección de borne origen cancelada.", EstiloHud.Secundario);
+                OnEstadoTableroActualizado?.Invoke();
+                return;
+            }
+
+            bool agregado = _motor.AgregarCable(origen, punto, _colorCableSeleccionado, _seccionCableSeleccionada);
+            _borneOrigenCableadoSeleccionado = null;
+            if (agregado)
+            {
+                OnMensajeFeedback?.Invoke(
+                    "Cable tendido (" + ValidadorCableadoAEA.ObtenerEtiquetaColorIRAM(_colorCableSeleccionado)
+                        + " · " + ValidadorCableadoAEA.ObtenerEtiquetaSeccion(_seccionCableSeleccionada) + "): "
+                        + ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(origen) + " ↔ "
+                        + ValidadorCableadoAEA.ObtenerCodigoBorneArgentino(punto) + ".",
+                    EstiloHud.Exito);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke("Esa conexión ya existe o no es válida.", EstiloHud.Alerta);
+            }
+            OnEstadoTableroActualizado?.Invoke();
+        }
+
+        public void DeshacerUltimoCableObra()
+        {
+            if (!ModoCableadoObraActivo) return;
+            _borneOrigenCableadoSeleccionado = null;
+            if (_motor.QuitarUltimoCable())
+            {
+                OnMensajeFeedback?.Invoke("Último cable retirado del tablero.", EstiloHud.Secundario);
+            }
+            else
+            {
+                OnMensajeFeedback?.Invoke("No hay cables tendidos para deshacer.", EstiloHud.Secundario);
+            }
+        }
+
+        public void VaciarCablesObra()
+        {
+            if (!ModoCableadoObraActivo) return;
+            _borneOrigenCableadoSeleccionado = null;
+            _motor.VaciarCablesObra();
+            OnMensajeFeedback?.Invoke("Se quitaron todos los cables de Etapa 2.", EstiloHud.Secundario);
+        }
+
+        public void EnergizarYProbarObra()
+        {
+            if (!ModoCableadoObraActivo) return;
+            _borneOrigenCableadoSeleccionado = null;
+            ResultadoValidacionCableado220V res = _motor.EnergizarYProbarObra();
+            if (res.EsNormativamenteAprobado)
+            {
+                OnMensajeFeedback?.Invoke(
+                    "✓ Cableado AEA 90364 aprobado. Etapa 3: subí las llaves, probá Test (T) y emití dictamen.",
                     EstiloHud.Exito);
             }
             else
             {
                 OnMensajeFeedback?.Invoke(res.ResumenTecnico, EstiloHud.Peligro);
             }
+        }
+
+        public void MedirTramoConPinza(PuntoPinza220V punto)
+        {
+            if (!SesionActiva || ModoArmadoDinActivo || ModoCableadoObraActivo) return;
+
+            if (_herramientaActual != ModoHerramienta220V.PinzaAmperometrica)
+            {
+                EstablecerHerramienta(ModoHerramienta220V.PinzaAmperometrica);
+            }
+
+            ResultadoPinzaAmperometrica res = _motor.MedirCorrientePinza(punto);
+            OnMensajeFeedback?.Invoke(
+                "PINZA A~: " + res.TextoDisplay + " — " + res.DescripcionTecnica,
+                res.EnSobrecarga ? EstiloHud.Peligro : EstiloHud.Acento);
+        }
+
+        public void SoltarPinzaAmperometrica()
+        {
+            if (!SesionActiva) return;
+            _motor.SoltarPinzaAmperometrica();
+            OnMensajeFeedback?.Invoke("Pinza Amperométrica retirada del conductor.", EstiloHud.Secundario);
+        }
+
+        public void CerrarPinzaAVolverMano()
+        {
+            if (!SesionActiva) return;
+            _motor.SoltarPinzaAmperometrica();
+            EstablecerHerramienta(ModoHerramienta220V.ManoOperar);
+            OnMensajeFeedback?.Invoke("Pinza guardada. Herramienta activa: [1] MANO.", EstiloHud.Secundario);
+        }
+
+        public void AlternarArtefactoVivienda(int indiceArtefacto)
+        {
+            if (!SesionActiva) return;
+            if (indiceArtefacto < 0 || indiceArtefacto >= CatalogoCargas220V.TotalArtefactos) return;
+
+            _motor.AlternarArtefacto(indiceArtefacto);
+            ArtefactoDomiciliario220V art = CatalogoCargas220V.Artefactos[indiceArtefacto];
+            bool enc = _motor.EstaArtefactoEncendido(indiceArtefacto);
+            OnMensajeFeedback?.Invoke(
+                art.Nombre + ": " + (enc ? "ENCENDIDO (" + EvaluadorCorrienteYSobrecarga220V.FormatearAmperes(art.CorrienteAmperes) + ")" : "APAGADO")
+                    + " · Cabecera: " + EvaluadorCorrienteYSobrecarga220V.FormatearAmperes(_motor.CorrienteGeneralAmperes),
+                EstiloHud.Acento);
         }
 
         public string ObtenerNombreCircuito(int numeroCircuito)
@@ -531,6 +742,12 @@ namespace TableroSimulador.Presentation.Monofasico220V
                         "El tester está en OFF: elegí V~ 600V o Ω en el panel derecho.",
                         EstiloHud.Alerta);
                 }
+                else if (herramienta == ModoHerramienta220V.PinzaAmperometrica)
+                {
+                    OnMensajeFeedback?.Invoke(
+                        "PINZA AMPEROMÉTRICA [4]: hacé clic en uno de los 4 tramos de Fase iluminados para medir corriente (A~).",
+                        EstiloHud.Acento);
+                }
             }
 
             OnHerramientaCambiada?.Invoke(_herramientaActual);
@@ -551,6 +768,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 OnMensajeFeedback?.Invoke(
                     "Modo TESTER activo: tocá los bornes iluminados (Clic der.: Negra | Clic izq.: Roja) o pulsá [Esc] / [1] MANO.",
+                    EstiloHud.Alerta);
+                return;
+            }
+
+            if (_herramientaActual == ModoHerramienta220V.PinzaAmperometrica)
+            {
+                OnMensajeFeedback?.Invoke(
+                    "Modo PINZA (A~) activo: abrazá los tramos de Fase iluminados o pulsá [Esc] / [1] MANO para operar llaves.",
                     EstiloHud.Alerta);
                 return;
             }
@@ -847,14 +1072,50 @@ namespace TableroSimulador.Presentation.Monofasico220V
             OnArmadoDinValidado?.Invoke(resultado);
         }
 
+        private void ManejarEtapaObra1BCambiada(EtapaObra1B etapa)
+        {
+            OnEtapaObra1BCambiada?.Invoke(etapa);
+        }
+
+        private void ManejarCableadoObraModificado()
+        {
+            OnCableadoObraModificado?.Invoke();
+        }
+
+        private void ManejarCableadoObraValidado(ResultadoValidacionCableado220V resultado)
+        {
+            OnCableadoObraValidado?.Invoke(resultado);
+        }
+
+        private void ManejarCortocircuitoPorCableado(ResultadoValidacionCableado220V resultado)
+        {
+            OnCortocircuitoPorCableado?.Invoke(resultado);
+        }
+
+        private void ManejarDisparoPorSobrecargaTermica(ModuloTablero220V modulo)
+        {
+            OnDisparoPorSobrecargaTermica?.Invoke(modulo);
+            OnMensajeFeedback?.Invoke(_motor.UltimoMensajeDiagnostico, EstiloHud.Peligro);
+        }
+
+        private void ManejarPinzaMedicionRealizada(ResultadoPinzaAmperometrica lectura)
+        {
+            OnPinzaMedicionRealizada?.Invoke(lectura);
+        }
+
         private void ManejarSesionFinalizada(ResultadoEvaluacion220V resultado)
         {
             _ultimaRutaJson = string.Empty;
+            _ultimaRutaRadiografiaJson = string.Empty;
             if (_exportador != null)
             {
                 try
                 {
                     _ultimaRutaJson = _exportador.Guardar(resultado.ReporteTelemetria);
+                    if (_motor.ModoObraCompleta1BActivo)
+                    {
+                        _ultimaRutaRadiografiaJson = _exportador.GuardarRadiografiaObra(_motor.GenerarRadiografiaObra());
+                    }
                 }
                 catch (Exception ex)
                 {

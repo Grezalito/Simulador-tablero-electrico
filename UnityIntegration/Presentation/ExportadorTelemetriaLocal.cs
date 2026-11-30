@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using TableroSimulador.Domain.Models;
+using TableroSimulador.Domain.Monofasico220V;
 using TableroSimulador.Domain.Services;
 using UnityEngine;
 
@@ -48,6 +49,33 @@ namespace TableroSimulador.Presentation
             try
             {
                 File.WriteAllText(temporal, SerializadorTelemetriaJson.Serializar(reporte, true), new UTF8Encoding(false));
+                File.Move(temporal, ruta);
+            }
+            finally
+            {
+                if (File.Exists(temporal)) File.Delete(temporal);
+            }
+            return ruta;
+        }
+
+        public string GuardarRadiografiaObra(RadiografiaObra220V radiografia)
+        {
+            if (radiografia == null)
+            {
+                throw new ArgumentNullException(nameof(radiografia));
+            }
+
+            string nombre = "radiografia_obra_"
+                + radiografia.GeneradoUtc.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture)
+                + ".json";
+            string carpeta = RutaCarpeta;
+            Directory.CreateDirectory(carpeta);
+            string ruta = Path.Combine(carpeta, nombre);
+            string temporal = Path.Combine(carpeta, Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                File.WriteAllText(temporal, SerializadorRadiografiaObraJson.Serializar(radiografia, true), new UTF8Encoding(false));
+                if (File.Exists(ruta)) File.Delete(ruta);
                 File.Move(temporal, ruta);
             }
             finally
