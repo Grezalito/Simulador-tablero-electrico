@@ -1,9 +1,12 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Interfaces;
+using TableroSimulador.Domain.Models;
 using TableroSimulador.Domain.Monofasico220V;
+using TableroSimulador.Domain.Services;
 using Xunit;
 
 namespace TableroSimulador.Tests
@@ -260,6 +263,14 @@ namespace TableroSimulador.Tests
                 {
                     ModuloTablero220V mod = (ModuloTablero220V)m;
                     motor.IniciarSesion(esc, modoOverride: ModoSimulacion.Evaluacion);
+
+                    // Si el escenario requiere armado DIN previo (Nivel 1B), validamos armado y energizamos para probar intervención con tensión
+                    if (motor.RequiereArmadoDin && !motor.ArmadoDinValidado)
+                    {
+                        motor.ValidarArmadoDin(ValidadorArmadoDinAEA.CrearArmadoCanonico());
+                        motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+                        motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+                    }
 
                     // Si el escenario arrancó con Disyuntor disparado (Fuga C2), bajamos C2 y subimos Disyuntor para energizar entradas de C1/C2/C3
                     if (motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial) != EstadoLlave220V.Arriba)
@@ -633,6 +644,616 @@ namespace TableroSimulador.Tests
             ResultadoEvaluacion220V evalN4 = motor.EmitirDictamen(DictamenTecnico220V.CortocircuitoAisladoEnC3Taller);
             Assert.True(evalN4.EsAprobado);
             Assert.Equal(100, evalN4.PuntajeFinal);
+        }
+
+        // INV-10: Exhaustivo sobre las 5! = 120 permutaciones posibles del riel DIN (AEA 90364)
+        [Fact]
+        public void Inv10_ArmadoNormativoDinAEA_120Permutaciones_Exactamente6ValidasY114ConErrorNormativo()
+        {
+            ModuloTablero220V[] baseModulos = new ModuloTablero220V[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.Diferencial,
+                ModuloTablero220V.PiaC1Iluminacion,
+                ModuloTablero220V.PiaC2Tomas,
+                ModuloTablero220V.PiaC3Taller
+            };
+
+            List<ModuloTablero220V[]> permutaciones = new List<ModuloTablero220V[]>(120);
+            GenerarPermutaciones(baseModulos, 0, permutaciones);
+            Assert.Equal(120, permutaciones.Count);
+
+            int validas = 0;
+            int invalidas = 0;
+
+            for (int i = 0; i < permutaciones.Count; i++)
+            {
+                ModuloTablero220V[] p = permutaciones[i];
+                ModuloTablero220V?[] slots = new ModuloTablero220V?[] { p[0], p[1], p[2], p[3], p[4] };
+                ResultadoValidacionArmadoDin res = ValidadorArmadoDinAEA.Validar(slots);
+
+                bool debeSerValida = p[0] == ModuloTablero220V.PiaGeneral
+                    && p[1] == ModuloTablero220V.Diferencial;
+
+                Assert.Equal(debeSerValida, res.EsValido);
+                Assert.False(string.IsNullOrWhiteSpace(res.ResumenTecnico));
+                VerificarSinTerminosProhibidos(res.ResumenTecnico);
+
+                if (res.EsValido)
+                {
+                    validas++;
+                    Assert.Empty(res.ErroresNormativos);
+                }
+                else
+                {
+                    invalidas++;
+                    Assert.NotEmpty(res.ErroresNormativos);
+                    for (int e = 0; e < res.ErroresNormativos.Count; e++)
+                    {
+                        Assert.False(string.IsNullOrWhiteSpace(res.ErroresNormativos[e]));
+                        VerificarSinTerminosProhibidos(res.ErroresNormativos[e]);
+                    }
+                }
+            }
+
+            Assert.Equal(6, validas);
+            Assert.Equal(114, invalidas);
+        }
+
+        [Fact]
+        public void Inv10B_ArmadoDinCasosBorde_NulosHuecosRepetidosYLongitudInvalida_NuncaLanzaExcepcion()
+        {
+            ResultadoValidacionArmadoDin rNull = ValidadorArmadoDinAEA.Validar(null);
+            Assert.False(rNull.EsValido);
+            Assert.NotEmpty(rNull.ErroresNormativos);
+            VerificarSinTerminosProhibidos(rNull.ResumenTecnico);
+
+            ResultadoValidacionArmadoDin rCorto = ValidadorArmadoDinAEA.Validar(new ModuloTablero220V?[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.Diferencial
+            });
+            Assert.False(rCorto.EsValido);
+
+            ResultadoValidacionArmadoDin rHueco = ValidadorArmadoDinAEA.Validar(new ModuloTablero220V?[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.Diferencial,
+                ModuloTablero220V.PiaC1Iluminacion,
+                null,
+                ModuloTablero220V.PiaC3Taller
+            });
+            Assert.False(rHueco.EsValido);
+            Assert.Contains("huecos", rHueco.ResumenTecnico, StringComparison.OrdinalIgnoreCase);
+
+            ResultadoValidacionArmadoDin rRepetido = ValidadorArmadoDinAEA.Validar(new ModuloTablero220V?[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.Diferencial,
+                ModuloTablero220V.PiaC1Iluminacion,
+                ModuloTablero220V.PiaC1Iluminacion,
+                ModuloTablero220V.PiaC3Taller
+            });
+            Assert.False(rRepetido.EsValido);
+            Assert.Contains("repetidos", rRepetido.ResumenTecnico, StringComparison.OrdinalIgnoreCase);
+
+            ResultadoValidacionArmadoDin rInvalidoEnum = ValidadorArmadoDinAEA.Validar(new ModuloTablero220V?[]
+            {
+                ModuloTablero220V.PiaGeneral,
+                ModuloTablero220V.Diferencial,
+                (ModuloTablero220V)99,
+                ModuloTablero220V.PiaC2Tomas,
+                ModuloTablero220V.PiaC3Taller
+            });
+            Assert.False(rInvalidoEnum.EsValido);
+        }
+
+        [Fact]
+        public void Inv10C_Nivel1B_FlujoCompletoArmadoNoCanonicoEnergizacionTestYDictamen_Aprobacion100()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            int objetivosCompletados = 0;
+            motor.OnObjetivoCompletado += delegate { objetivosCompletados++; };
+
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, modoOverride: ModoSimulacion.Guiado);
+            Assert.True(motor.RequiereArmadoDin);
+            Assert.False(motor.ArmadoDinValidado);
+
+            // Antes de aprobar el armado, energizar llaves y botón Test (T) quedan bloqueados
+            Assert.False(motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba));
+            Assert.Equal(RazonDiagnostico220V.TableroSinArmarBloqueado, motor.UltimaRazonDiagnostico);
+            Assert.False(motor.PresionarBotonTestDiferencial());
+            Assert.Equal(RazonDiagnostico220V.TableroSinArmarBloqueado, motor.UltimaRazonDiagnostico);
+
+            // Colocar permutación terminal NO canónica pero válida por AEA 90364: [Gen, Diff, C3, C1, C2]
+            Assert.True(motor.ColocarModuloEnSlotDin(0, ModuloTablero220V.PiaGeneral));
+            Assert.True(motor.ColocarModuloEnSlotDin(1, ModuloTablero220V.Diferencial));
+            Assert.True(motor.ColocarModuloEnSlotDin(2, ModuloTablero220V.PiaC3Taller));
+            Assert.True(motor.ColocarModuloEnSlotDin(3, ModuloTablero220V.PiaC1Iluminacion));
+            Assert.True(motor.ColocarModuloEnSlotDin(4, ModuloTablero220V.PiaC2Tomas));
+
+            ResultadoValidacionArmadoDin val = motor.ValidarArmadoDinActual();
+            Assert.True(val.EsValido);
+            Assert.True(motor.ArmadoDinValidado);
+            Assert.Equal(RazonDiagnostico220V.ArmadoDinAprobado, motor.UltimaRazonDiagnostico);
+
+            // Energizar todas las llaves -> 3 cargas activas
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+            Assert.True(motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa);
+
+            // Probar botón Test (T) y restablecer servicio
+            Assert.True(motor.PresionarBotonTestDiferencial());
+            Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            Assert.True(motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa);
+
+            reloj.Avanzar(45);
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.TableroSanoYProteccionesVerificadas);
+            Assert.Equal(4, objetivosCompletados);
+            Assert.True(eval.EsAprobado);
+            Assert.Equal(100, eval.PuntajeFinal);
+
+            string json = SerializadorTelemetriaJson.Serializar(eval.ReporteTelemetria, false);
+            using (JsonDocument doc = JsonDocument.Parse(json))
+            {
+                Assert.Equal("1.0", doc.RootElement.GetProperty("schemaVersion").GetString());
+                Assert.Equal("tablero-monofasico-220v", doc.RootElement.GetProperty("metadatos").GetProperty("simuladorId").GetString());
+            }
+        }
+
+        [Fact]
+        public void Inv10D_EscaleraCurricular_Tiene8NivelesOficialesConNivel1BDespuesDeNivel1()
+        {
+            Assert.Equal(8, CatalogoTextosMonofasico220V.NivelesProgresivos.Length);
+            Assert.Equal(EscenarioMonofasico220V.Nivel0_ExploracionYFlujo, CatalogoTextosMonofasico220V.NivelesProgresivos[0]);
+            Assert.Equal(EscenarioMonofasico220V.Nivel1_EscuelaMultimetro, CatalogoTextosMonofasico220V.NivelesProgresivos[1]);
+            Assert.Equal(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, CatalogoTextosMonofasico220V.NivelesProgresivos[2]);
+            Assert.Equal(EscenarioMonofasico220V.Practica1_InspeccionYProtecciones, CatalogoTextosMonofasico220V.NivelesProgresivos[3]);
+
+            Assert.Equal(
+                EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN,
+                CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(EscenarioMonofasico220V.Nivel1_EscuelaMultimetro));
+            Assert.Equal(
+                EscenarioMonofasico220V.Practica1_InspeccionYProtecciones,
+                CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN));
+        }
+
+        [Fact]
+        public void Inv10E_Nivel1B_ColocarQuitarIntercambiarYPenalizacionAcotadaTrasIntentosInvalidos()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, modoOverride: ModoSimulacion.Guiado);
+
+            // Colocar Disyuntor primero e ITM General segundo -> debe rechazar con mensaje AEA 90364
+            motor.ColocarModuloEnSlotDin(0, ModuloTablero220V.Diferencial);
+            motor.ColocarModuloEnSlotDin(1, ModuloTablero220V.PiaGeneral);
+            motor.ColocarModuloEnSlotDin(2, ModuloTablero220V.PiaC1Iluminacion);
+            motor.ColocarModuloEnSlotDin(3, ModuloTablero220V.PiaC2Tomas);
+            motor.ColocarModuloEnSlotDin(4, ModuloTablero220V.PiaC3Taller);
+
+            ResultadoValidacionArmadoDin err = motor.ValidarArmadoDinActual();
+            Assert.False(err.EsValido);
+            Assert.Contains("Posición 1", err.ResumenTecnico);
+            Assert.Equal(1, motor.IntentosArmadoDinInvalidos);
+            Assert.False(motor.ArmadoDinValidado);
+
+            // Intercambiar slot 0 y slot 1 y quitar/reponer slot 4
+            Assert.True(motor.IntercambiarSlotsDin(0, 1));
+            Assert.True(motor.QuitarModuloDeSlotDin(4));
+            Assert.False(motor.EstaModuloColocadoEnDin(ModuloTablero220V.PiaC3Taller));
+            Assert.True(motor.ColocarModuloEnSlotDin(4, ModuloTablero220V.PiaC3Taller));
+
+            ResultadoValidacionArmadoDin ok = motor.ValidarArmadoDinActual();
+            Assert.True(ok.EsValido);
+            Assert.True(motor.ArmadoDinValidado);
+
+            // Completar puesta en servicio y verificar que igual aprueba con penalización acotada
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+            motor.PresionarBotonTestDiferencial();
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.TableroSanoYProteccionesVerificadas);
+            Assert.True(eval.EsAprobado);
+            Assert.InRange(eval.PuntajeFinal, 70, 99);
+        }
+
+        [Fact]
+        public void Inv10F_Nivel1B_PistasProgresivasEnGlosarioArgentino()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            motor.IniciarSesion(EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN, modoOverride: ModoSimulacion.Guiado);
+
+            string pInicial = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("AEA 90364", pInicial);
+            VerificarSinTerminosProhibidos(pInicial);
+
+            motor.ValidarArmadoDin(ValidadorArmadoDinAEA.CrearArmadoCanonico());
+            string pEnergizar = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("ITM General", pEnergizar);
+            VerificarSinTerminosProhibidos(pEnergizar);
+
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaGeneral, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+            string pTest = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("Test (T)", pTest);
+            VerificarSinTerminosProhibidos(pTest);
+
+            motor.PresionarBotonTestDiferencial();
+            string pRestablecer = ProveedorPistaCriterio220V.ObtenerPista(motor);
+            Assert.Contains("Restablecé", pRestablecer);
+            VerificarSinTerminosProhibidos(pRestablecer);
+        }
+
+        // INV-11: Plantillas JSON válidas para los 5 tipos de falla + telemetría JSON v1.0 con id y título
+        [Fact]
+        public void Inv11_PlantillasJson_TodasLasFallasValidadas_InicianMotorRespetanGrafoYTelemetria()
+        {
+            string[] fallas = new string[]
+            {
+                "Ninguna",
+                "FugaTierraC2",
+                "CortocircuitoC3",
+                "NeutroCortadoC2",
+                "TermicaC1Danada"
+            };
+
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+
+            for (int i = 0; i < fallas.Length; i++)
+            {
+                string falla = fallas[i];
+                PlantillaEscenario220V dto = new PlantillaEscenario220V
+                {
+                    SchemaVersion = "1.0",
+                    Id = "escuela-test-" + falla.ToLowerInvariant(),
+                    Institucion = "E.E.S.T. N° 1 Taller",
+                    Titulo = "Evaluación " + falla,
+                    Consigna = "Diagnosticá la condición del tablero para " + falla + ".",
+                    ModoSugerido = "Practica",
+                    NombreC1 = "Iluminación Taller",
+                    CalibreC1 = "IUG C10",
+                    NombreC2 = "Tomacorrientes Banco",
+                    CalibreC2 = "TUG C16",
+                    NombreC3 = "Soldadora / Fuerza",
+                    CalibreC3 = "TUE C20",
+                    TipoFalla = falla,
+                    DictamenEsperado = string.Empty
+                };
+
+                ResultadoValidacionPlantilla220V val = motor.IniciarDesdePlantilla(dto);
+                Assert.True(val.EsValida);
+                Assert.NotNull(val.PlantillaSanitizada);
+                Assert.True(motor.SesionActiva);
+                Assert.NotNull(motor.PlantillaActiva);
+                Assert.Equal(dto.Id, motor.PlantillaActiva!.Id);
+
+                // Comprobar física base coherente con la falla elegida
+                if (falla == "FugaTierraC2")
+                {
+                    Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+                }
+                else if (falla == "CortocircuitoC3")
+                {
+                    Assert.Equal(EstadoLlave220V.Disparada, motor.ObtenerEstadoLlave(ModuloTablero220V.PiaC3Taller));
+                    Assert.Equal(EstadoLlave220V.Arriba, motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial));
+                }
+                else if (falla == "NeutroCortadoC2")
+                {
+                    Assert.False(motor.CargaC2Activa);
+                    Assert.Equal(220.0, motor.ObtenerEstadoBorne(BorneMonofasicoId.PiaC2_SalidaL).PotencialRespectoTierra);
+                }
+                else if (falla == "TermicaC1Danada")
+                {
+                    Assert.False(motor.CargaC1Activa);
+                    Assert.Equal(0.0, motor.ObtenerEstadoBorne(BorneMonofasicoId.PiaC1_SalidaL).PotencialRespectoTierra);
+                }
+                else
+                {
+                    Assert.True(motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa);
+                }
+
+                reloj.Avanzar(20);
+                ResultadoEvaluacion220V eval = motor.EmitirDictamen(val.PlantillaSanitizada!.DictamenEsperado);
+                Assert.InRange(eval.PuntajeFinal, 0, 100);
+                Assert.Contains(dto.Id, eval.ReporteTelemetria.Metadatos.Escenario);
+                Assert.Contains(dto.Titulo, eval.ReporteTelemetria.Metadatos.Escenario);
+
+                string json = SerializadorTelemetriaJson.Serializar(eval.ReporteTelemetria, false);
+                using (JsonDocument doc = JsonDocument.Parse(json))
+                {
+                    Assert.Equal("1.0", doc.RootElement.GetProperty("schemaVersion").GetString());
+                    string escJson = doc.RootElement.GetProperty("metadatos").GetProperty("escenario").GetString() ?? string.Empty;
+                    Assert.Contains(dto.Id, escJson);
+                    Assert.Contains(dto.Titulo, escJson);
+                }
+            }
+        }
+
+        [Fact]
+        public void Inv11B_PlantillasJson_CasosBordeInvalidosYSanitizacion_NuncaLanzaExcepcion()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+
+            // 1. Nulo
+            ResultadoValidacionPlantilla220V rNull = motor.IniciarDesdePlantilla(null);
+            Assert.False(rNull.EsValida);
+            Assert.NotEmpty(rNull.Errores);
+
+            // 2. Campos obligatorios vacíos y TipoFalla desconocido
+            PlantillaEscenario220V vacia = new PlantillaEscenario220V
+            {
+                SchemaVersion = "9.9",
+                Id = "   ",
+                Institucion = "",
+                Titulo = "\t\r\n",
+                Consigna = "",
+                ModoSugerido = "ModoInexistente",
+                TipoFalla = "FallaInventadaXYZ",
+                DictamenEsperado = "DictamenInexistente"
+            };
+            ResultadoValidacionPlantilla220V rInv = ValidadorPlantilla220V.Validar(vacia);
+            Assert.False(rInv.EsValida);
+            Assert.True(rInv.Errores.Count >= 6);
+            for (int i = 0; i < rInv.Errores.Count; i++)
+            {
+                VerificarSinTerminosProhibidos(rInv.Errores[i]);
+            }
+
+            // 3. Textos extremadamente largos con caracteres de control -> sanitiza y trunca sin excepción
+            string textoLargo = "  Taller\r\n\t" + new string('A', 600) + "\u0007";
+            PlantillaEscenario220V larga = new PlantillaEscenario220V
+            {
+                SchemaVersion = "1.0",
+                Id = textoLargo,
+                Institucion = textoLargo,
+                Titulo = textoLargo,
+                Consigna = textoLargo,
+                ModoSugerido = "Practica",
+                NombreC1 = textoLargo,
+                CalibreC1 = textoLargo,
+                TipoFalla = "Ninguna"
+            };
+            ResultadoValidacionPlantilla220V rLarga = motor.IniciarDesdePlantilla(larga);
+            Assert.True(rLarga.EsValida);
+            Assert.NotNull(rLarga.PlantillaSanitizada);
+            Assert.True(rLarga.PlantillaSanitizada!.Id.Length <= ValidadorPlantilla220V.MaxLongitudId);
+            Assert.True(rLarga.PlantillaSanitizada.Titulo.Length <= ValidadorPlantilla220V.MaxLongitudTitulo);
+            Assert.True(rLarga.PlantillaSanitizada.Consigna.Length <= ValidadorPlantilla220V.MaxLongitudConsigna);
+            Assert.True(rLarga.PlantillaSanitizada.NombreC1.Length <= ValidadorPlantilla220V.MaxLongitudCircuito);
+            Assert.DoesNotContain("\r", rLarga.PlantillaSanitizada.Titulo);
+            Assert.DoesNotContain("\n", rLarga.PlantillaSanitizada.Titulo);
+
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.TableroSanoYProteccionesVerificadas);
+            Assert.InRange(eval.PuntajeFinal, 0, 100);
+        }
+
+        [Fact]
+        public void Inv11C_PlantillasJson_DefaultsArgentinosYModoEvaluacionBloqueaPistas()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            PlantillaEscenario220V dto = new PlantillaEscenario220V
+            {
+                SchemaVersion = "",
+                Id = "examen-final-c3",
+                Institucion = "E.E.S.T. N° 2",
+                Titulo = "Examen Final Fuerza Motriz",
+                Consigna = "Aislá el cortocircuito en C3.",
+                ModoSugerido = "Evaluacion",
+                TipoFalla = "CortocircuitoC3"
+            };
+
+            ResultadoValidacionPlantilla220V res = motor.IniciarDesdePlantilla(dto);
+            Assert.True(res.EsValida);
+            Assert.Equal("1.0", res.PlantillaSanitizada!.SchemaVersion);
+            Assert.Equal("Iluminación", res.PlantillaSanitizada.NombreC1);
+            Assert.Equal("IUG C10", res.PlantillaSanitizada.CalibreC1);
+            Assert.Equal("Tomacorrientes", res.PlantillaSanitizada.NombreC2);
+            Assert.Equal("TUG C16", res.PlantillaSanitizada.CalibreC2);
+            Assert.Equal("Taller", res.PlantillaSanitizada.NombreC3);
+            Assert.Equal("TUE C20", res.PlantillaSanitizada.CalibreC3);
+            Assert.Equal(ModoSimulacion.Evaluacion, motor.ModoActual);
+
+            motor.SolicitarPista(out bool concedida);
+            Assert.False(concedida);
+            Assert.Equal(1, motor.TotalIntentosPistaBloqueados);
+        }
+
+        [Fact]
+        public void Inv11D_PlantillasJson_DictamenEsperadoExplicitoSobrescribeInferencia()
+        {
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(new RelojDeterminista());
+            PlantillaEscenario220V dto = new PlantillaEscenario220V
+            {
+                SchemaVersion = "1.0",
+                Id = "custom-dictamen",
+                Institucion = "Instituto Técnico",
+                Titulo = "Práctica con Dictamen Explícito",
+                Consigna = "Verificá tablero sano.",
+                ModoSugerido = "Practica",
+                TipoFalla = "Ninguna",
+                DictamenEsperado = "TableroSanoYProteccionesVerificadas"
+            };
+
+            ResultadoValidacionPlantilla220V res = motor.IniciarDesdePlantilla(dto);
+            Assert.True(res.EsValida);
+            Assert.Equal(DictamenTecnico220V.TableroSanoYProteccionesVerificadas, res.PlantillaSanitizada!.DictamenEsperado);
+        }
+
+        [Fact]
+        public void Inv11E_PlantillasJson_DictamenNumericoEsRechazado()
+        {
+            PlantillaEscenario220V dto = new PlantillaEscenario220V
+            {
+                SchemaVersion = "1.0",
+                Id = "bad-dict-num",
+                Institucion = "Instituto Técnico",
+                Titulo = "Test Dictamen Numérico",
+                Consigna = "Test.",
+                TipoFalla = "Ninguna",
+                DictamenEsperado = "0"
+            };
+
+            ResultadoValidacionPlantilla220V res = ValidadorPlantilla220V.Validar(dto);
+            Assert.False(res.EsValida);
+            Assert.Contains("DictamenEsperado", res.ResumenError);
+        }
+
+        [Fact]
+        public void Inv11F_FuzzingPlantillasAleatorias_PuntajeSiempreAcotadoEn0a100()
+        {
+            Random rng = new Random(20261201);
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            string[] fallas = new string[] { "Ninguna", "FugaTierraC2", "CortocircuitoC3", "NeutroCortadoC2", "TermicaC1Danada" };
+
+            for (int seq = 0; seq < 40; seq++)
+            {
+                PlantillaEscenario220V dto = new PlantillaEscenario220V
+                {
+                    SchemaVersion = "1.0",
+                    Id = "fuzz-" + seq,
+                    Institucion = "Escuela Técnica " + seq,
+                    Titulo = "Escenario Fuzz " + seq,
+                    Consigna = "Inspeccioná el tablero y emití dictamen.",
+                    ModoSugerido = (seq % 2 == 0) ? "Practica" : "Evaluacion",
+                    TipoFalla = fallas[seq % fallas.Length]
+                };
+
+                ResultadoValidacionPlantilla220V resVal = motor.IniciarDesdePlantilla(dto);
+                Assert.True(resVal.EsValida);
+
+                for (int paso = 0; paso < 10 && motor.SesionActiva; paso++)
+                {
+                    reloj.Avanzar(rng.Next(1, 25));
+                    int op = rng.Next(5);
+                    if (op == 0) motor.AlternarLlave((ModuloTablero220V)rng.Next(5));
+                    else if (op == 1) motor.PresionarBotonTestDiferencial();
+                    else if (op == 2) motor.SeleccionarModoMultimetro((ModoMultimetro)rng.Next(3));
+                    else if (op == 3) motor.Medir((BorneMonofasicoId)rng.Next(21), (BorneMonofasicoId)rng.Next(21));
+                    else if (op == 4 && motor.Multimetro.FusibleQuemado) motor.ReemplazarFusible();
+                }
+
+                if (motor.SesionActiva)
+                {
+                    DictamenTecnico220V d = CatalogoTextosMonofasico220V.DictamenesModal[rng.Next(CatalogoTextosMonofasico220V.DictamenesModal.Length)];
+                    motor.EmitirDictamen(d);
+                }
+
+                Assert.NotNull(motor.UltimoResultado);
+                Assert.InRange(motor.UltimoResultado!.PuntajeFinal, 0, 100);
+                Assert.InRange(motor.UltimoResultado.Dimensiones220V.SeguridadCritica, 0.0, 100.0);
+                Assert.InRange(motor.UltimoResultado.Dimensiones220V.CriterioDiagnostico, 0.0, 100.0);
+                Assert.InRange(motor.UltimoResultado.Dimensiones220V.DominioInstrumental, 0.0, 100.0);
+                Assert.InRange(motor.UltimoResultado.Dimensiones220V.EficienciaOperativa, 0.0, 100.0);
+            }
+        }
+
+        [Fact]
+        public void Inv11G_PlantillasJson_CierreExitosoCortocircuitoC3_ApruebaCon100()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            PlantillaEscenario220V dto = new PlantillaEscenario220V
+            {
+                SchemaVersion = "1.0",
+                Id = "et-taller-soldadura-c3",
+                Institucion = "E.E.S.T. N° 1",
+                Titulo = "Taller de Soldadura: Cortocircuito",
+                Consigna = "Comprobá alimentación y aislá C3.",
+                ModoSugerido = "Practica",
+                NombreC1 = "Iluminación Taller",
+                CalibreC1 = "IUG C10",
+                NombreC2 = "Tomacorrientes Banco",
+                CalibreC2 = "TUG C16",
+                NombreC3 = "Soldadora / Fuerza",
+                CalibreC3 = "TUE C20",
+                TipoFalla = "CortocircuitoC3"
+            };
+
+            Assert.True(motor.IniciarDesdePlantilla(dto).EsValida);
+            motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            motor.Medir(BorneMonofasicoId.BarraPE, BorneMonofasicoId.PiaC1_SalidaL);
+            Assert.True(motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba));
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Abajo);
+
+            reloj.Avanzar(30);
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.CortocircuitoAisladoEnC3Taller);
+            Assert.True(eval.EsAprobado);
+            Assert.Equal(100, eval.PuntajeFinal);
+        }
+
+        [Fact]
+        public void Inv11H_PlantillasJson_CierreExitosoFugaC2_ApruebaCon100()
+        {
+            RelojDeterminista reloj = new RelojDeterminista();
+            MotorTableroMonofasico motor = new MotorTableroMonofasico(reloj);
+            PlantillaEscenario220V dto = new PlantillaEscenario220V
+            {
+                SchemaVersion = "1.0",
+                Id = "comercio-heladeras-fuga-c2",
+                Institucion = "Centro de Formación Profesional",
+                Titulo = "Comercio: Fuga en Heladeras",
+                Consigna = "Aplicá método de descarte y aislá C2.",
+                ModoSugerido = "Practica",
+                NombreC1 = "Iluminación Salón",
+                CalibreC1 = "IUG C10",
+                NombreC2 = "Heladeras Comerciales",
+                CalibreC2 = "TUG C16",
+                NombreC3 = "Aire Acondicionado",
+                CalibreC3 = "TUE C20",
+                TipoFalla = "FugaTierraC2"
+            };
+
+            Assert.True(motor.IniciarDesdePlantilla(dto).EsValida);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Abajo);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC2Tomas, EstadoLlave220V.Abajo);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Abajo);
+            Assert.False(motor.CambiarEstadoLlave(ModuloTablero220V.Diferencial, EstadoLlave220V.Arriba));
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC1Iluminacion, EstadoLlave220V.Arriba);
+            motor.CambiarEstadoLlave(ModuloTablero220V.PiaC3Taller, EstadoLlave220V.Arriba);
+
+            reloj.Avanzar(35);
+            ResultadoEvaluacion220V eval = motor.EmitirDictamen(DictamenTecnico220V.FugaATierraAisladaEnC2Tomas);
+            Assert.True(eval.EsAprobado);
+            Assert.Equal(100, eval.PuntajeFinal);
+        }
+
+        private static void GenerarPermutaciones(ModuloTablero220V[] arr, int indice, List<ModuloTablero220V[]> destino)
+        {
+            if (indice == arr.Length - 1)
+            {
+                ModuloTablero220V[] copia = new ModuloTablero220V[arr.Length];
+                Array.Copy(arr, copia, arr.Length);
+                destino.Add(copia);
+                return;
+            }
+
+            for (int i = indice; i < arr.Length; i++)
+            {
+                ModuloTablero220V tmp = arr[indice];
+                arr[indice] = arr[i];
+                arr[i] = tmp;
+
+                GenerarPermutaciones(arr, indice + 1, destino);
+
+                tmp = arr[indice];
+                arr[indice] = arr[i];
+                arr[i] = tmp;
+            }
         }
 
         private static void VerificarSinTerminosProhibidos(string texto)

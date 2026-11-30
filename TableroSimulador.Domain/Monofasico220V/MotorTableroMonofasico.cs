@@ -24,6 +24,7 @@ namespace TableroSimulador.Domain.Monofasico220V
         private readonly List<ObjetivoPractica220V> _objetivosActuales = new List<ObjetivoPractica220V>();
         private readonly List<ObjetivoPractica220V> _objetivosRecienCompletados = new List<ObjetivoPractica220V>();
         private readonly EstadoMultimetro _multimetro = new EstadoMultimetro();
+        private readonly ModuloTablero220V?[] _slotsArmadoDin = new ModuloTablero220V?[ValidadorArmadoDinAEA.CantidadRanuras];
 
         private MetadatosSesion _metadatos = new MetadatosSesion(simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico);
         private DateTime _inicioUtc;
@@ -32,6 +33,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         private bool _ocurrioAccidenteFatal;
         private RegistroAccidente? _accidente;
         private ResultadoEvaluacion220V? _ultimoResultado;
+        private bool _armadoDinValidado = true;
+        private int _intentosArmadoDinInvalidos;
+        private ResultadoValidacionArmadoDin? _ultimaValidacionArmadoDin;
+        private PlantillaValidada220V? _plantillaActiva;
 
         // Hitos observados para los 7 niveles
         private bool _bajoGeneralEnNivel0;
@@ -108,8 +113,52 @@ namespace TableroSimulador.Domain.Monofasico220V
         public int TotalPistasSolicitadas => _totalAyudasSolicitadas;
         public int TotalIntentosPistaBloqueados => _totalIntentosAyudaBloqueados;
         public bool EmitioDictamenCorrecto => _emitioDictamenCorrecto;
+        public bool RequiereArmadoDin => EscenarioActual == EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN;
+        public bool ArmadoDinValidado => _armadoDinValidado;
+        public int IntentosArmadoDinInvalidos => _intentosArmadoDinInvalidos;
+        public ResultadoValidacionArmadoDin? UltimaValidacionArmadoDin => _ultimaValidacionArmadoDin;
+        public PlantillaValidada220V? PlantillaActiva => _plantillaActiva;
         public RazonDiagnostico220V UltimaRazonDiagnostico { get; private set; }
         public string UltimoMensajeDiagnostico { get; private set; } = string.Empty;
+
+        public ModuloTablero220V? ObtenerModuloEnSlotDin(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex >= _slotsArmadoDin.Length)
+            {
+                return null;
+            }
+            return _slotsArmadoDin[slotIndex];
+        }
+
+        public bool EstaModuloColocadoEnDin(ModuloTablero220V modulo)
+        {
+            for (int i = 0; i < _slotsArmadoDin.Length; i++)
+            {
+                if (_slotsArmadoDin[i].HasValue && _slotsArmadoDin[i]!.Value == modulo)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public string ObtenerNombreEscenarioActual()
+        {
+            if (_plantillaActiva != null)
+            {
+                return "[Plantilla:" + _plantillaActiva.Id + "] " + _plantillaActiva.Titulo;
+            }
+            return CatalogoTextosMonofasico220V.ObtenerNombreEscenario(EscenarioActual);
+        }
+
+        public string ObtenerConsignaActual()
+        {
+            if (_plantillaActiva != null)
+            {
+                return _plantillaActiva.Titulo.ToUpperInvariant() + " · " + _plantillaActiva.Consigna;
+            }
+            return CatalogoTextosMonofasico220V.ObtenerOrdenDeTrabajo(EscenarioActual);
+        }
 
         public bool EstaModuloVerificadoCeroVolts(ModuloTablero220V modulo)
         {
@@ -139,12 +188,14 @@ namespace TableroSimulador.Domain.Monofasico220V
         public event Action<ResultadoIntervencion220V>? OnModuloIntervenido;
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
         public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
+        public event Action<ResultadoValidacionArmadoDin>? OnArmadoDinValidado;
         public event Action<ResultadoEvaluacion220V>? OnSesionFinalizada;
 
         public MotorTableroMonofasico(IProveedorTiempo? reloj = null)
         {
             _reloj = reloj ?? new ProveedorTiempoSistema();
             InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+            EstablecerSlotsCanonicos();
             _evaluador.Evaluar(_llaves, TipoFalla220V.Ninguna, false);
         }
 
@@ -153,14 +204,73 @@ namespace TableroSimulador.Domain.Monofasico220V
             MetadatosSesion? metadatos = null,
             ModoSimulacion? modoOverride = null)
         {
+            IniciarSesionInterna(escenario, metadatos, modoOverride, null);
+        }
+
+        /// <summary>
+        /// Valida e inicia una sesión personalizada a partir de una plantilla JSON institucional.
+        /// Nunca lanza excepciones ante plantillas inválidas o nulas.
+        /// </summary>
+        public ResultadoValidacionPlantilla220V IniciarDesdePlantilla(
+            PlantillaEscenario220V? plantilla,
+            ModoSimulacion? modoOverride = null,
+            MetadatosSesion? metadatos = null)
+        {
+            ResultadoValidacionPlantilla220V validacion = ValidadorPlantilla220V.Validar(plantilla);
+            if (!validacion.EsValida || validacion.PlantillaSanitizada == null)
+            {
+                return validacion;
+            }
+
+            PlantillaValidada220V p = validacion.PlantillaSanitizada;
+            ModoSimulacion modoEfectivo = modoOverride ?? p.ModoSugerido;
+            string nombreEscenarioPlantilla = "[Plantilla:" + p.Id + "] " + p.Titulo;
+
+            string institucionFinal = p.Institucion;
+            if (metadatos != null
+                && !string.IsNullOrWhiteSpace(metadatos.InstitucionOEmpresa)
+                && !string.Equals(metadatos.InstitucionOEmpresa, "Sin especificar", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(metadatos.InstitucionOEmpresa, "Centro de Capacitación", StringComparison.OrdinalIgnoreCase))
+            {
+                institucionFinal = metadatos.InstitucionOEmpresa;
+            }
+
+            MetadatosSesion metaPlantilla = new MetadatosSesion(
+                sesionId: metadatos != null ? metadatos.SesionId : null,
+                simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
+                schemaVersion: MetadatosSesion.SchemaVersionPorDefecto,
+                nombreOperario: metadatos != null ? metadatos.NombreOperario : "Operario Anónimo",
+                identificadorOperario: metadatos != null ? metadatos.IdentificadorOperario : "SIN-ID",
+                institucionOEmpresa: institucionFinal,
+                cohorteOCurso: metadatos != null ? metadatos.CohorteOCurso : "General",
+                modo: modoEfectivo,
+                escenario: nombreEscenarioPlantilla,
+                plataforma: metadatos != null ? metadatos.Plataforma : "Desktop",
+                versionSimulador: metadatos != null ? metadatos.VersionSimulador : "3.1.0");
+
+            IniciarSesionInterna(p.EscenarioBase, metaPlantilla, modoEfectivo, p);
+            return validacion;
+        }
+
+        private void IniciarSesionInterna(
+            EscenarioMonofasico220V escenario,
+            MetadatosSesion? metadatos,
+            ModoSimulacion? modoOverride,
+            PlantillaValidada220V? plantillaActiva)
+        {
             EscenarioActual = escenario;
+            _plantillaActiva = plantillaActiva;
             ModoSimulacion modoEfectivo = modoOverride ?? (metadatos != null ? metadatos.Modo : ModoSimulacion.Evaluacion);
             ModoActual = modoEfectivo;
+
+            string nombreEscenario = plantillaActiva != null
+                ? "[Plantilla:" + plantillaActiva.Id + "] " + plantillaActiva.Titulo
+                : CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario);
 
             MetadatosSesion baseMeta = metadatos ?? new MetadatosSesion(
                 simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
                 modo: modoEfectivo,
-                escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario));
+                escenario: nombreEscenario);
 
             _metadatos = new MetadatosSesion(
                 sesionId: baseMeta.SesionId,
@@ -171,7 +281,7 @@ namespace TableroSimulador.Domain.Monofasico220V
                 institucionOEmpresa: baseMeta.InstitucionOEmpresa,
                 cohorteOCurso: baseMeta.CohorteOCurso,
                 modo: modoEfectivo,
-                escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario),
+                escenario: nombreEscenario,
                 plataforma: baseMeta.Plataforma,
                 versionSimulador: baseMeta.VersionSimulador);
 
@@ -181,6 +291,8 @@ namespace TableroSimulador.Domain.Monofasico220V
             _ocurrioAccidenteFatal = false;
             _accidente = null;
             _ultimoResultado = null;
+            _intentosArmadoDinInvalidos = 0;
+            _ultimaValidacionArmadoDin = null;
 
             _modulosVerificadosCeroVoltsTrasCorte.Clear();
             _infracciones.Clear();
@@ -228,28 +340,45 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     FallaActiva = TipoFalla220V.Ninguna;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
+                    break;
+
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    FallaActiva = TipoFalla220V.Ninguna;
+                    InicializarDiccionarioLlaves(EstadoLlave220V.Abajo);
+                    _armadoDinValidado = false;
+                    LimpiarSlotsDin();
                     break;
 
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     FallaActiva = TipoFalla220V.FugaTierraC2;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
                     _llaves[ModuloTablero220V.Diferencial] = EstadoLlave220V.Disparada;
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
                     break;
 
                 case EscenarioMonofasico220V.Practica4_CortocircuitoC3:
                     FallaActiva = TipoFalla220V.CortocircuitoC3;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
                     _llaves[ModuloTablero220V.PiaC3Taller] = EstadoLlave220V.Disparada;
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
                     break;
 
                 case EscenarioMonofasico220V.Practica5_NeutroCortadoC2:
                     FallaActiva = TipoFalla220V.NeutroCortadoC2;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
                     break;
 
                 case EscenarioMonofasico220V.Practica3_TermicaC1Danada:
                     FallaActiva = TipoFalla220V.TermicaC1Danada;
                     InicializarDiccionarioLlaves(EstadoLlave220V.Arriba);
+                    _armadoDinValidado = true;
+                    EstablecerSlotsCanonicos();
                     break;
 
                 default:
@@ -259,12 +388,124 @@ namespace TableroSimulador.Domain.Monofasico220V
             _evaluador.Evaluar(_llaves, FallaActiva, _fallaReparada);
             EvaluadorObjetivos220V.InicializarObjetivos(escenario, _objetivosActuales);
 
-            RegistrarEvento(
-                TipoEventoTelemetria.InicioSesion,
-                null,
-                "Inicio de sesión Módulo 1 (" + CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario) + ").");
+            string detalleInicio = plantillaActiva != null
+                ? "Inicio de sesión Módulo 1 por plantilla [" + plantillaActiva.Id + "] '" + plantillaActiva.Titulo + "' (" + plantillaActiva.Institucion + ")."
+                : "Inicio de sesión Módulo 1 (" + nombreEscenario + ").";
 
+            RegistrarEvento(TipoEventoTelemetria.InicioSesion, null, detalleInicio);
             OnEstadoTableroCambiado?.Invoke();
+        }
+
+        public bool ColocarModuloEnSlotDin(int slotIndex, ModuloTablero220V modulo)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || _armadoDinValidado)
+            {
+                return false;
+            }
+            if (slotIndex < 0 || slotIndex >= _slotsArmadoDin.Length || !Enum.IsDefined(typeof(ModuloTablero220V), modulo))
+            {
+                return false;
+            }
+
+            // Si el módulo ya estaba en otra ranura, se libera esa posición para evitar duplicados accidentales
+            for (int i = 0; i < _slotsArmadoDin.Length; i++)
+            {
+                if (_slotsArmadoDin[i].HasValue && _slotsArmadoDin[i]!.Value == modulo)
+                {
+                    _slotsArmadoDin[i] = null;
+                }
+            }
+
+            _slotsArmadoDin[slotIndex] = modulo;
+            _ultimaValidacionArmadoDin = null;
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public bool QuitarModuloDeSlotDin(int slotIndex)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || _armadoDinValidado)
+            {
+                return false;
+            }
+            if (slotIndex < 0 || slotIndex >= _slotsArmadoDin.Length || !_slotsArmadoDin[slotIndex].HasValue)
+            {
+                return false;
+            }
+
+            _slotsArmadoDin[slotIndex] = null;
+            _ultimaValidacionArmadoDin = null;
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public bool IntercambiarSlotsDin(int slotA, int slotB)
+        {
+            if (!_sesionActiva || !RequiereArmadoDin || _armadoDinValidado)
+            {
+                return false;
+            }
+            if (slotA < 0 || slotA >= _slotsArmadoDin.Length || slotB < 0 || slotB >= _slotsArmadoDin.Length || slotA == slotB)
+            {
+                return false;
+            }
+
+            ModuloTablero220V? tmp = _slotsArmadoDin[slotA];
+            _slotsArmadoDin[slotA] = _slotsArmadoDin[slotB];
+            _slotsArmadoDin[slotB] = tmp;
+            _ultimaValidacionArmadoDin = null;
+            OnEstadoTableroCambiado?.Invoke();
+            return true;
+        }
+
+        public ResultadoValidacionArmadoDin ValidarArmadoDinActual()
+        {
+            return ValidarArmadoDin(_slotsArmadoDin);
+        }
+
+        public ResultadoValidacionArmadoDin ValidarArmadoDin(ModuloTablero220V?[]? slots)
+        {
+            ResultadoValidacionArmadoDin resultado = ValidadorArmadoDinAEA.Validar(slots);
+            _ultimaValidacionArmadoDin = resultado;
+
+            if (slots != null && slots.Length == _slotsArmadoDin.Length)
+            {
+                for (int i = 0; i < _slotsArmadoDin.Length; i++)
+                {
+                    _slotsArmadoDin[i] = slots[i];
+                }
+            }
+
+            if (!_sesionActiva)
+            {
+                return resultado;
+            }
+
+            if (resultado.EsValido)
+            {
+                _armadoDinValidado = true;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.ArmadoDinAprobado;
+                UltimoMensajeDiagnostico = resultado.ResumenTecnico;
+                RegistrarEvento(
+                    TipoEventoTelemetria.PasoCompletado,
+                    ReglaDeOro.CortarFuentesTension,
+                    "Armado normativo DIN AEA 90364 aprobado.");
+            }
+            else
+            {
+                _intentosArmadoDinInvalidos++;
+                UltimaRazonDiagnostico = RazonDiagnostico220V.ArmadoDinInvalido;
+                UltimoMensajeDiagnostico = resultado.ResumenTecnico;
+                RegistrarEvento(
+                    TipoEventoTelemetria.Infraccion,
+                    ReglaDeOro.CortarFuentesTension,
+                    "Armado DIN fuera de norma AEA 90364: " + resultado.ResumenTecnico);
+            }
+
+            EvaluarObjetivosYNotificar();
+            OnArmadoDinValidado?.Invoke(resultado);
+            OnEstadoTableroCambiado?.Invoke();
+            return resultado;
         }
 
         public EstadoLlave220V ObtenerEstadoLlave(ModuloTablero220V modulo)
@@ -319,6 +560,14 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             if (!_sesionActiva)
             {
+                return false;
+            }
+
+            if (RequiereArmadoDin && !_armadoDinValidado)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.TableroSinArmarBloqueado;
+                UltimoMensajeDiagnostico = "Completá y validá primero el armado normativo en el riel DIN (AEA 90364) antes de energizar las llaves.";
+                OnEstadoTableroCambiado?.Invoke();
                 return false;
             }
 
@@ -464,6 +713,14 @@ namespace TableroSimulador.Domain.Monofasico220V
         {
             if (!_sesionActiva)
             {
+                return false;
+            }
+
+            if (RequiereArmadoDin && !_armadoDinValidado)
+            {
+                UltimaRazonDiagnostico = RazonDiagnostico220V.TableroSinArmarBloqueado;
+                UltimoMensajeDiagnostico = "Completá y validá primero el armado normativo en el riel DIN (AEA 90364) antes de probar el botón Test (T).";
+                OnEstadoTableroCambiado?.Invoke();
                 return false;
             }
 
@@ -952,7 +1209,9 @@ namespace TableroSimulador.Domain.Monofasico220V
                 return _ultimoResultado;
             }
 
-            DictamenTecnico220V correcto = EvaluadorTelemetria220V.ObtenerDictamenCorrecto(EscenarioActual);
+            DictamenTecnico220V correcto = _plantillaActiva != null
+                ? _plantillaActiva.DictamenEsperado
+                : EvaluadorTelemetria220V.ObtenerDictamenCorrecto(EscenarioActual);
             if (dictamen == correcto)
             {
                 _emitioDictamenCorrecto = true;
@@ -1018,6 +1277,10 @@ namespace TableroSimulador.Domain.Monofasico220V
                 TotalMedicionesValidas = _totalMedicionesValidas,
                 TotalAyudasSolicitadas = _totalAyudasSolicitadas,
                 TotalIntentosAyudaBloqueados = _totalIntentosAyudaBloqueados,
+                DictamenEsperadoOverride = _plantillaActiva != null ? (DictamenTecnico220V?)_plantillaActiva.DictamenEsperado : null,
+                NombreEscenarioPersonalizado = _plantillaActiva != null ? ObtenerNombreEscenarioActual() : null,
+                ArmadoDinValidado = _armadoDinValidado,
+                IntentosArmadoDinInvalidos = _intentosArmadoDinInvalidos,
                 Infracciones = _infracciones,
                 LineaDeTiempo = _lineaDeTiempo
             };
@@ -1208,6 +1471,23 @@ namespace TableroSimulador.Domain.Monofasico220V
             _llaves[ModuloTablero220V.PiaC1Iluminacion] = estadoInicial;
             _llaves[ModuloTablero220V.PiaC2Tomas] = estadoInicial;
             _llaves[ModuloTablero220V.PiaC3Taller] = estadoInicial;
+        }
+
+        private void EstablecerSlotsCanonicos()
+        {
+            _slotsArmadoDin[0] = ModuloTablero220V.PiaGeneral;
+            _slotsArmadoDin[1] = ModuloTablero220V.Diferencial;
+            _slotsArmadoDin[2] = ModuloTablero220V.PiaC1Iluminacion;
+            _slotsArmadoDin[3] = ModuloTablero220V.PiaC2Tomas;
+            _slotsArmadoDin[4] = ModuloTablero220V.PiaC3Taller;
+        }
+
+        private void LimpiarSlotsDin()
+        {
+            for (int i = 0; i < _slotsArmadoDin.Length; i++)
+            {
+                _slotsArmadoDin[i] = null;
+            }
         }
 
         private void RegistrarInfraccion(

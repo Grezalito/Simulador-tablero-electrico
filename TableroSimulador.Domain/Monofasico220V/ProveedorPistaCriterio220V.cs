@@ -28,6 +28,9 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return ObtenerPistaNivel1(motor);
 
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    return ObtenerPistaNivel1BArmadoDin(motor);
+
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return ObtenerPistaEscenario1(motor);
 
@@ -106,6 +109,42 @@ namespace TableroSimulador.Domain.Monofasico220V
             }
 
             return "Dominaste V~ 600V y Ω Continuidad segura sin quemar el fusible. Ya podés presionar 'Emitir Dictamen' para cerrar el Nivel 1.";
+        }
+
+        private static string ObtenerPistaNivel1BArmadoDin(MotorTableroMonofasico motor)
+        {
+            if (!motor.ArmadoDinValidado)
+            {
+                if (motor.UltimaValidacionArmadoDin != null && !motor.UltimaValidacionArmadoDin.EsValido)
+                {
+                    return "Corregí el armado según AEA 90364: " + motor.UltimaValidacionArmadoDin.ResumenTecnico;
+                }
+
+                return "Según AEA 90364, ubicá la ITM General C25 en POS 1 (entrada lado línea), el Disyuntor Diferencial (ID 40A / 30mA) en POS 2 y las térmicas C1, C2 y C3 en POS 3 a 5; luego presioná 'Verificar Armado (AEA 90364)'.";
+            }
+
+            if (!motor.ProboBotonTestDiferencial)
+            {
+                if (motor.ObtenerEstadoLlave(ModuloTablero220V.PiaGeneral) != EstadoLlave220V.Arriba
+                    || motor.ObtenerEstadoLlave(ModuloTablero220V.Diferencial) != EstadoLlave220V.Arriba)
+                {
+                    return "¡Armado aprobado! Ahora subí la ITM General C25, el Disyuntor Diferencial y las 3 térmicas terminales para energizar con 220 V.";
+                }
+
+                if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
+                {
+                    return "Subí las 3 térmicas terminales (C1, C2 y C3) para energizar las cargas y luego presioná el botón azul Test (T) del Disyuntor.";
+                }
+
+                return "Con 220 V presentes en el tablero, presioná el botón azul Test (T) del Disyuntor Diferencial para comprobar su disparo protector.";
+            }
+
+            if (!motor.CargaC1Activa || !motor.CargaC2Activa || !motor.CargaC3Activa)
+            {
+                return "El botón Test (T) disparó correctamente. Restablecé el Disyuntor Diferencial dejando los 3 circuitos con 220 V antes de emitir dictamen.";
+            }
+
+            return "¡Armado normativo AEA 90364 y pruebas de energización completos! Presioná 'Emitir Dictamen' para pasar al Nivel 2.";
         }
 
         private static string ObtenerPistaEscenario1(MotorTableroMonofasico motor)

@@ -98,6 +98,30 @@ namespace TableroSimulador.Domain.Monofasico220V
                         true));
                     break;
 
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    destino.Add(new ObjetivoPractica220V(
+                        "N1B_ArmadoAEA",
+                        "Armar riel DIN según norma AEA 90364",
+                        "Colocá ITM General C25 en POS 1, Disyuntor en POS 2 y C1/C2/C3 en POS 3 a 5; luego presioná Verificar Armado.",
+                        "✓ Armado normativo AEA 90364 aprobado: el tablero quedó cableado y habilitado para energizar.",
+                        true));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N1B_EnergizarTablero",
+                        "Energizar ITM General, Disyuntor y C1/C2/C3",
+                        "Subí ITM General C25, Disyuntor Diferencial y las 3 térmicas terminales dejando 220 V en las cargas.",
+                        "✓ Tablero energizado: los 3 circuitos terminales (IUG, TUG y TUE) reciben 220 V estables."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N1B_ProbarBotonTest",
+                        "Probar botón azul Test (T) del Disyuntor",
+                        "Con 220 V en entrada del Disyuntor, presioná el botón Test (T) para verificar el disparo diferencial.",
+                        "✓ Botón Test (T) verificado: el Disyuntor Diferencial disparó correctamente con 220 V."));
+                    destino.Add(new ObjetivoPractica220V(
+                        "N1B_RestablecerYDictamen",
+                        "Restablecer servicio y emitir dictamen",
+                        "Restablecé el Disyuntor dejando los 3 circuitos con 220 V y emití tu dictamen técnico.",
+                        "✓ Armado normativo y puesta en servicio certificados con éxito."));
+                    break;
+
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     destino.Add(new ObjetivoPractica220V(
                         "N2_MedirLN",
@@ -291,6 +315,20 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return motor.VerificoCeroVoltsLadoCargaConGeneralBaja;
                 case "N1_ContinuidadSegura":
                     return motor.MidioContinuidadConTableroEnCeroVolts;
+
+                // Nivel 1B (Armado Normativo DIN)
+                case "N1B_ArmadoAEA":
+                    return motor.ArmadoDinValidado;
+                case "N1B_EnergizarTablero":
+                    return motor.ArmadoDinValidado
+                        && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa;
+                case "N1B_ProbarBotonTest":
+                    return motor.ArmadoDinValidado && motor.ProboBotonTestDiferencial;
+                case "N1B_RestablecerYDictamen":
+                    return motor.ArmadoDinValidado
+                        && motor.ProboBotonTestDiferencial
+                        && motor.CargaC1Activa && motor.CargaC2Activa && motor.CargaC3Activa
+                        && motor.EmitioDictamenCorrecto;
 
                 // Nivel 2
                 case "N2_MedirLN":

@@ -289,12 +289,13 @@ namespace TableroSimulador.Domain.Monofasico220V
         public const string SimuladorIdMonofasico = "tablero-monofasico-220v";
 
         /// <summary>
-        /// Los 7 niveles curriculares ordenados progresivamente desde Nivel 0 hasta Nivel 6.
+        /// Los 8 niveles curriculares ordenados progresivamente desde Nivel 0 hasta Nivel 6 (incluyendo Nivel 1B Armado DIN).
         /// </summary>
         public static readonly EscenarioMonofasico220V[] NivelesProgresivos = new EscenarioMonofasico220V[]
         {
             EscenarioMonofasico220V.Nivel0_ExploracionYFlujo,
             EscenarioMonofasico220V.Nivel1_EscuelaMultimetro,
+            EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN,
             EscenarioMonofasico220V.Practica1_InspeccionYProtecciones,
             EscenarioMonofasico220V.Practica2_FugaTierraC2,
             EscenarioMonofasico220V.Practica4_CortocircuitoC3,
@@ -345,6 +346,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "Nivel 0: Anatomía y Flujo 220 V (Sin Falla)";
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "Nivel 1: Escuela de Multímetro Paso a Paso";
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    return "Nivel 1B: Armado Normativo en Riel DIN (AEA 90364)";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "Nivel 2: Inspección y Protecciones (Tablero Sano)";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -368,6 +371,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "NIVEL 0 · EXPLORACIÓN: Probá el corte de ITM General C25, selectividad de Térmica C1 y botón Test (T) del Disyuntor.";
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "NIVEL 1 · MULTÍMETRO: Medí L–N (220 V~), L–PAT (220 V~), N–PAT (0 V~), bajá ITM General (0 V~) y medí Ω Continuidad segura.";
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    return "NIVEL 1B · ARMADO DIN: Colocá los 5 módulos en el riel DIN según AEA 90364, validá el armado, energizá y probá el botón Test (T).";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "NIVEL 2 · INSPECCIÓN: Verificá tensiones L–N, L–PAT y N–PAT, probá el botón Test (T) del Disyuntor, restablecé 3 circuitos y emití dictamen.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -456,6 +461,8 @@ namespace TableroSimulador.Domain.Monofasico220V
                     return "Primer contacto sin riesgo: conocé la ITM General C25, el Disyuntor Diferencial (ID 40A / 30mA) y los circuitos terminales IUG, TUG y TUE observando el Flujo 220 V y el Unifilar AEA.";
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return "Entrenamiento guiado del multímetro digital: medí 220 V~ en L–N y L–PAT, comprobá 0 V~ en N–PAT, bajá la ITM General C25 para verificar 0 V y medí Continuidad (Ω) sin quemar el fusible.";
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    return "Armado normativo real sobre riel DIN Omega 35 mm: ubicá la ITM General C25 en Posición 1 (entrada lado línea), el Disyuntor Diferencial (ID 40A / 30mA) en Posición 2 y las térmicas terminales C1, C2 y C3 en Posiciones 3 a 5; luego energizá y probá el botón Test (T).";
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return "El cliente pide verificar su tablero seccional nuevo: comprobá con el tester que lleguen 220 V entre Fase, Neutro y Bornera PAT / PE, probá el botón azul Test (T) y dejá los 3 circuitos con energía.";
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:

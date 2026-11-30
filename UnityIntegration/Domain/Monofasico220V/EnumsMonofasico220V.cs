@@ -92,7 +92,7 @@ namespace TableroSimulador.Domain.Monofasico220V
     }
 
     /// <summary>
-    /// Los 7 niveles progresivos del Módulo 1 (Nivel 0 al Nivel 6).
+    /// Los 8 niveles progresivos del Módulo 1 (Nivel 0, Nivel 1, Nivel 1B Armado DIN y Niveles 2 al 6).
     /// </summary>
     public enum EscenarioMonofasico220V
     {
@@ -115,7 +115,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         Practica4_CortocircuitoC3 = 5,
 
         /// <summary>Nivel 5: Neutro cortado/abierto en salida de C2 Tomas (Fase viva 220 V~ respecto a PAT).</summary>
-        Practica5_NeutroCortadoC2 = 6
+        Practica5_NeutroCortadoC2 = 6,
+
+        /// <summary>Nivel 1B: Armado normativo en riel DIN Omega 35 mm según AEA 90364 + energización y prueba Test (T).</summary>
+        Nivel1B_ArmadoTableroDIN = 7
     }
 
     /// <summary>
@@ -176,6 +179,9 @@ namespace TableroSimulador.Domain.Monofasico220V
         IntervencionCambiapiezas = 12,
         AccidenteElectrocucion = 13,
         DisparoPorCortocircuito = 14,
-        IntervencionBloqueadaNivelExploracion = 15
+        IntervencionBloqueadaNivelExploracion = 15,
+        ArmadoDinInvalido = 16,
+        ArmadoDinAprobado = 17,
+        TableroSinArmarBloqueado = 18
     }
 }

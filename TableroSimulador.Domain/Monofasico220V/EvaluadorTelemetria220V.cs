@@ -48,6 +48,10 @@ namespace TableroSimulador.Domain.Monofasico220V
         public int TotalMedicionesValidas { get; set; }
         public int TotalAyudasSolicitadas { get; set; }
         public int TotalIntentosAyudaBloqueados { get; set; }
+        public DictamenTecnico220V? DictamenEsperadoOverride { get; set; }
+        public string? NombreEscenarioPersonalizado { get; set; }
+        public bool ArmadoDinValidado { get; set; } = true;
+        public int IntentosArmadoDinInvalidos { get; set; }
         public IReadOnlyList<RegistroInfraccion> Infracciones { get; set; } = new List<RegistroInfraccion>();
         public IReadOnlyList<EventoTelemetria> LineaDeTiempo { get; set; } = new List<EventoTelemetria>();
     }
@@ -67,6 +71,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             {
                 case EscenarioMonofasico220V.Nivel0_ExploracionYFlujo:
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
                 case EscenarioMonofasico220V.Practica1_InspeccionYProtecciones:
                     return DictamenTecnico220V.TableroSanoYProteccionesVerificadas;
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
@@ -87,7 +92,7 @@ namespace TableroSimulador.Domain.Monofasico220V
             if (ctx == null) throw new ArgumentNullException(nameof(ctx));
             if (ctx.Metadatos == null) throw new ArgumentNullException(nameof(ctx.Metadatos));
 
-            DictamenTecnico220V dictamenCorrecto = ObtenerDictamenCorrecto(ctx.Escenario);
+            DictamenTecnico220V dictamenCorrecto = ctx.DictamenEsperadoOverride ?? ObtenerDictamenCorrecto(ctx.Escenario);
             double duracionSegundos = Math.Max(0.0, (ctx.FinUtc - ctx.InicioUtc).TotalSeconds);
             bool dictamenAcierto = ctx.DictamenEmitido.HasValue && ctx.DictamenEmitido.Value == dictamenCorrecto;
             bool servicioCorrecto = EvaluarEstadoServicioFinal(ctx);
@@ -208,6 +213,35 @@ namespace TableroSimulador.Domain.Monofasico220V
                     else
                     {
                         hallazgos.Add("✓ Mediste Ω Continuidad sobre una llave desenergizada (0 V) sin dañar el fusible.");
+                    }
+                }
+                else if (ctx.Escenario == EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN)
+                {
+                    if (!ctx.ArmadoDinValidado)
+                    {
+                        criterio -= 40.0;
+                        seguridad -= 25.0;
+                        hallazgos.Add("✕ No validaste el armado normativo del riel DIN (AEA 90364) antes de cerrar.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Armado normativo AEA 90364 sobre riel DIN aprobado correctamente.");
+                    }
+
+                    if (ctx.IntentosArmadoDinInvalidos > 0)
+                    {
+                        criterio -= Math.Min(25.0, 8.0 * ctx.IntentosArmadoDinInvalidos);
+                        hallazgos.Add("✕ Registraste " + ctx.IntentosArmadoDinInvalidos + " intento(s) de armado fuera de norma AEA 90364 antes de corregir.");
+                    }
+
+                    if (!ctx.ProboBotonTestDiferencial)
+                    {
+                        criterio -= 25.0;
+                        hallazgos.Add("✕ Pendiente: Faltó probar el disparo real del botón Test (T) del Disyuntor Diferencial tras energizar.");
+                    }
+                    else
+                    {
+                        hallazgos.Add("✓ Comprobaste el disparo real del Disyuntor Diferencial usando el botón Test (T).");
                     }
                 }
                 else if (ctx.Escenario == EscenarioMonofasico220V.Practica1_InspeccionYProtecciones)
@@ -423,7 +457,9 @@ namespace TableroSimulador.Domain.Monofasico220V
                 institucionOEmpresa: ctx.Metadatos.InstitucionOEmpresa,
                 cohorteOCurso: ctx.Metadatos.CohorteOCurso,
                 modo: ctx.Metadatos.Modo,
-                escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(ctx.Escenario),
+                escenario: string.IsNullOrWhiteSpace(ctx.NombreEscenarioPersonalizado)
+                    ? CatalogoTextosMonofasico220V.ObtenerNombreEscenario(ctx.Escenario)
+                    : ctx.NombreEscenarioPersonalizado!,
                 plataforma: ctx.Metadatos.Plataforma,
                 versionSimulador: ctx.Metadatos.VersionSimulador);
 
@@ -473,6 +509,12 @@ namespace TableroSimulador.Domain.Monofasico220V
                 case EscenarioMonofasico220V.Nivel1_EscuelaMultimetro:
                     return (ctx.CargaC1Activa && ctx.CargaC2Activa && ctx.CargaC3Activa)
                         || ctx.MidioContinuidadConTableroEnCeroVolts;
+
+                case EscenarioMonofasico220V.Nivel1B_ArmadoTableroDIN:
+                    return ctx.ArmadoDinValidado
+                        && ctx.CargaC1Activa
+                        && ctx.CargaC2Activa
+                        && ctx.CargaC3Activa;
 
                 case EscenarioMonofasico220V.Practica2_FugaTierraC2:
                     return ctx.EstadoPiaC2 == EstadoLlave220V.Abajo
