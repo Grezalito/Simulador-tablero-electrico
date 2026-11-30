@@ -16,7 +16,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
     [DefaultExecutionOrder(150)]
     public sealed class CamaraInspeccion220V : MonoBehaviour
     {
-        private static readonly Color ColorFondoNeutro = new Color(0.071f, 0.086f, 0.118f, 1f); // #12161E
+        private static readonly Color ColorFondoNeutro = new Color(0.067f, 0.082f, 0.114f, 1f); // #11151D
 
         [Header("Modo Realidad Mixta (MR / Passthrough)")]
         [SerializeField] private bool modoPassthroughMR = false;

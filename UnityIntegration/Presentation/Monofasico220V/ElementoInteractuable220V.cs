@@ -12,11 +12,13 @@ namespace TableroSimulador.Presentation.Monofasico220V
         PalancaModulo = 0,
         BotonTestDiferencial = 1,
         CuerpoModulo = 2,
-        BorneMedicion = 3
+        BorneMedicion = 3,
+        MultimetroFisico3D = 4
     }
 
     /// <summary>
-    /// Componente interactuable unificado (Desktop + XRI 3.x) para palancas DIN, botón T, cuerpos de módulos y los 21 bornes.
+    /// Componente interactuable unificado (Desktop + XRI 3.x) para palancas DIN, botón Test (T),
+    /// cuerpos de módulos, los 21 bornes y el multímetro físico 3D.
     /// Usa exclusivamente <see cref="MaterialPropertyBlock"/> para resaltado y anillos IRAM en runtime.
     /// </summary>
     [RequireComponent(typeof(Collider))]
@@ -144,6 +146,9 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 case TipoElemento220V.BorneMedicion:
                     _controlador.ApoyarPuntaRoja(_borne);
                     break;
+                case TipoElemento220V.MultimetroFisico3D:
+                    _controlador.AlternarEscalaMultimetroDesde3D();
+                    break;
             }
         }
 
@@ -154,6 +159,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_tipoElemento == TipoElemento220V.BorneMedicion)
             {
                 _controlador.FijarOSoltarPuntaNegra(_borne);
+            }
+            else if (_tipoElemento == TipoElemento220V.MultimetroFisico3D)
+            {
+                _controlador.SoltarPuntasTester();
             }
         }
 
@@ -170,15 +179,13 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 case TipoElemento220V.PalancaModulo:
                 case TipoElemento220V.CuerpoModulo:
-                    if (_modulo == ModuloTablero220V.Diferencial)
-                    {
-                        return "Disyuntor Diferencial (ID 40A / 30mA)";
-                    }
                     return CatalogoTextosMonofasico220V.ObtenerNombreModulo(_modulo);
                 case TipoElemento220V.BotonTestDiferencial:
-                    return "Botón Test [T] · Diferencial 40A / 30mA";
+                    return "Botón Test (T) · Disyuntor Diferencial (ID 40A / 30mA)";
                 case TipoElemento220V.BorneMedicion:
                     return CatalogoTextosMonofasico220V.ObtenerNombreBorne(_borne);
+                case TipoElemento220V.MultimetroFisico3D:
+                    return "Multímetro Digital CAT III 600V";
                 default:
                     return name;
             }
@@ -192,9 +199,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 case TipoElemento220V.CuerpoModulo:
                     return CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaModulo(_modulo);
                 case TipoElemento220V.BotonTestDiferencial:
-                    return "Simula una fuga interna para comprobar el disparo real (requiere 220 V arriba).";
+                    return "Simula una fuga interna para comprobar el disparo real (requiere 220 V en entrada).";
                 case TipoElemento220V.BorneMedicion:
                     return CatalogoTextosMonofasico220V.ObtenerFuncionPedagogicaBorne(_borne);
+                case TipoElemento220V.MultimetroFisico3D:
+                    return "Instrumento de medición V~ 600V y Ω Continuidad con fusible de protección real.";
                 default:
                     return "Elemento interactuable del tablero monofásico 220 V.";
             }
@@ -215,14 +224,17 @@ namespace TableroSimulador.Presentation.Monofasico220V
                     if (herramienta == ModoHerramienta220V.ReemplazarModulo)
                         return "Clic izq.: Reemplazar módulo DIN (¡verificá corte y 0 V antes!)";
                     if (herramienta == ModoHerramienta220V.TesterMultimetro)
-                        return "Modo Tester activo · Tocá los bornes arriba/abajo para medir";
+                        return "Modo Tester activo · Tocá los bornes de entrada/salida para medir";
                     return "Clic izq.: Subir / Bajar palanca · [3] Reemplazar módulo";
 
                 case TipoElemento220V.BotonTestDiferencial:
-                    return "Clic izq.: Probar disparo del diferencial (requiere 220 V presentes)";
+                    return "Clic izq.: Probar disparo del Disyuntor (requiere 220 V en entrada)";
 
                 case TipoElemento220V.BorneMedicion:
                     return "Clic der.: Fijar / Soltar Punta Negra  |  Clic izq.: Medir con Punta Roja";
+
+                case TipoElemento220V.MultimetroFisico3D:
+                    return "Clic izq.: Activar Tester / Cambiar escala (V~ / Ω / OFF)  |  Clic der.: Soltar puntas";
 
                 default:
                     return "Clic izq.: Operar";

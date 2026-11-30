@@ -8,9 +8,9 @@ using UnityEngine.UI;
 namespace TableroSimulador.Presentation.Monofasico220V
 {
     /// <summary>
-    /// Interactor Desktop para el Módulo 1 (Tablero Monofásico 220 V) usando exclusivamente New Input System.
-    /// Soporta clic izquierdo (operar / Punta Roja / reemplazar), clic derecho (fijar Punta Negra en bornes o Escape en fondo vacío)
-    /// y atajos rápidos [1] Mano, [2] Tester, [3] Reemplazar, [X] Soltar Puntas, [Esc] Escape universal, [H] Ayuda, [M] Audio, [R] Reiniciar.
+    /// Interactor Desktop Zero-GC para el Módulo 1 (Tablero Monofásico 220 V) usando exclusivamente New Input System.
+    /// Usa <see cref="Physics.RaycastNonAlloc"/> con buffer fijo para cero alocaciones por frame.
+    /// Atajos: [1] Mano, [2] Tester, [3] Reemplazar, [F] Flujo 220V, [U] Unifilar AEA, [O] Objetivos, [X] Soltar Puntas, [Esc], [H], [M], [R].
     /// </summary>
     [DefaultExecutionOrder(100)]
     public sealed class DesktopInteractor220V : MonoBehaviour
@@ -25,6 +25,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private float _distanciaMaximaRaycast = 8f;
         [SerializeField] private LayerMask _capasInteractuables = ~0;
 
+        private readonly RaycastHit[] _bufferImpactos = new RaycastHit[16];
         private ElementoInteractuable220V? _hoverActual;
 
         public event Action<ElementoInteractuable220V?, Vector2>? OnElementoHoverCambiado;
@@ -95,6 +96,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 _controlador.EstablecerHerramienta(ModoHerramienta220V.ReemplazarModulo);
             }
+            else if (teclado.fKey.wasPressedThisFrame)
+            {
+                _controlador.AlternarVisionFlujo220V();
+            }
+            else if (teclado.uKey.wasPressedThisFrame && _hud != null)
+            {
+                _hud.AlternarPanelUnifilar();
+            }
+            else if (teclado.oKey.wasPressedThisFrame && _hud != null)
+            {
+                _hud.AlternarColapsoObjetivos();
+            }
             else if (teclado.xKey.wasPressedThisFrame)
             {
                 _controlador.SoltarPuntasTester();
@@ -132,7 +145,6 @@ namespace TableroSimulador.Presentation.Monofasico220V
             Vector2 posCursor = mouse.position.ReadValue();
             Ray rayo = _camara.ScreenPointToRay(posCursor);
 
-            // Priorizar bornes si el rayo atraviesa tanto un borne como el cuerpo del módulo en modo Tester
             ElementoInteractuable220V? detectado = ResolverImpactoPrioritario(rayo);
             ActualizarHover(detectado, posCursor);
 
@@ -149,24 +161,36 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
             else if (mouse.rightButton.wasPressedThisFrame && _hud != null)
             {
-                // Clic derecho sobre el fondo vacío ejecuta el Escape Universal sin trabar al usuario
                 _hud.ProcesarEscapeUniversal();
             }
         }
 
         private ElementoInteractuable220V? ResolverImpactoPrioritario(Ray rayo)
         {
-            RaycastHit[] impactos = Physics.RaycastAll(rayo, _distanciaMaximaRaycast, _capasInteractuables);
-            if (impactos.Length == 0) return null;
+            int cantidad = Physics.RaycastNonAlloc(rayo, _bufferImpactos, _distanciaMaximaRaycast, _capasInteractuables);
+            if (cantidad == 0) return null;
 
-            Array.Sort(impactos, CompararDistancia);
+            // Ordenamiento por inserción in-place sobre el rango activo (Zero-GC, sin delegados)
+            for (int i = 1; i < cantidad; i++)
+            {
+                RaycastHit actual = _bufferImpactos[i];
+                int j = i - 1;
+                while (j >= 0 && _bufferImpactos[j].distance > actual.distance)
+                {
+                    _bufferImpactos[j + 1] = _bufferImpactos[j];
+                    j--;
+                }
+                _bufferImpactos[j + 1] = actual;
+            }
 
             bool modoTester = _controlador != null && _controlador.HerramientaActual == ModoHerramienta220V.TesterMultimetro;
             ElementoInteractuable220V? primeroValido = null;
 
-            for (int i = 0; i < impactos.Length; i++)
+            for (int i = 0; i < cantidad; i++)
             {
-                ElementoInteractuable220V? elem = impactos[i].collider.GetComponentInParent<ElementoInteractuable220V>();
+                Collider? col = _bufferImpactos[i].collider;
+                if (col == null) continue;
+                ElementoInteractuable220V? elem = col.GetComponentInParent<ElementoInteractuable220V>();
                 if (elem == null || !elem.isActiveAndEnabled) continue;
 
                 if (primeroValido == null) primeroValido = elem;
@@ -182,11 +206,6 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
 
             return primeroValido;
-        }
-
-        private static int CompararDistancia(RaycastHit a, RaycastHit b)
-        {
-            return a.distance.CompareTo(b.distance);
         }
 
         private void ActualizarHover(ElementoInteractuable220V? nuevo, Vector2 posCursor)

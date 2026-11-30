@@ -1,4 +1,5 @@
 #nullable enable
+using System.Collections.Generic;
 using System.Text;
 using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Models;
@@ -11,10 +12,10 @@ using UnityEngine.UI;
 namespace TableroSimulador.Presentation.Monofasico220V
 {
     /// <summary>
-    /// Controlador HUD uGUI (LegacyRuntime.ttf) para el Módulo 1: Tablero Seccional Monofásico 220 V ~ 50 Hz.
-    /// Gestiona Briefing pedagógico, HUD En Vivo sin obstrucciones, Banner de herramienta activa,
-    /// Multímetro Digital sin encierros, Escape Universal [Esc], Tarjeta de Pista de Criterio,
-    /// Panel Ayuda [H], Toast de Feedback en vivo, Tooltip de 3 líneas, Modal Dictamen y Debriefing con barras.
+    /// Controlador HUD uGUI Zero-GC (LegacyRuntime.ttf) para el Módulo 1: Tablero Seccional Monofásico 220 V (AEA 90364).
+    /// Incluye Briefing de 7 Niveles (Nivel 0 al 6), Panel de Objetivos en Vivo [✓]/[●]/[ ] (Práctica) o placa Evaluación,
+    /// Mini Esquema Unifilar AEA [U] dirigido por eventos, botón Visión Flujo 220V [F], Multímetro Digital,
+    /// Modal Dictamen (6 opciones) y Debriefing con barras, hallazgos y botón Siguiente Nivel.
     /// </summary>
     public sealed class Tablero220VHudController : MonoBehaviour
     {
@@ -23,11 +24,15 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private static readonly Color ColorTextoLcd = new Color(0.68f, 0.98f, 0.72f, 1f);
         private static readonly Color ColorToolActiva = new Color(0.16f, 0.58f, 0.76f, 1f);
         private static readonly Color ColorToolReemplazarActiva = new Color(0.84f, 0.52f, 0.10f, 1f);
+        private static readonly Color ColorFlujoActivo = new Color(0.88f, 0.44f, 0.08f, 1f);
         private static readonly Color FondoBannerMano = new Color(0.08f, 0.11f, 0.16f, 0.92f);
         private static readonly Color FondoBannerTester = new Color(0.06f, 0.22f, 0.30f, 0.95f);
         private static readonly Color FondoBannerIntervencion = new Color(0.36f, 0.20f, 0.04f, 0.96f);
+        private static readonly Color ColorUnifilar220V = new Color(0.95f, 0.56f, 0.14f, 1f);
+        private static readonly Color ColorUnifilar0V = new Color(0.28f, 0.33f, 0.40f, 1f);
+        private static readonly Color ColorUnifilarDisparo = new Color(0.92f, 0.22f, 0.18f, 1f);
 
-        private const float DuracionToastSegundos = 3.5f;
+        private const float DuracionToastSegundos = 3.6f;
 
         [Header("Controladores")]
         [SerializeField] private TableroMonofasicoController _controlador = null!;
@@ -41,7 +46,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private GameObject _modalDictamen = null!;
         [SerializeField] private GameObject _pantallaCierre = null!;
 
-        [Header("Briefing (Inicio)")]
+        [Header("Briefing (Inicio — 7 Niveles)")]
         [SerializeField] private InputField _nombre = null!;
         [SerializeField] private InputField _legajo = null!;
         [SerializeField] private InputField _institucion = null!;
@@ -56,6 +61,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [Header("En Vivo — Franja Superior")]
         [SerializeField] private Text _textoOrdenTrabajo = null!;
         [SerializeField] private Text _textoCronometro = null!;
+        [SerializeField] private Button _botonFlujo220V = null!;
+        [SerializeField] private Button _botonUnifilar = null!;
         [SerializeField] private Button _botonAyuda = null!;
         [SerializeField] private Button _botonPista = null!;
         [SerializeField] private Button _botonReiniciar = null!;
@@ -63,6 +70,31 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Button _botonAudio = null!;
         [SerializeField] private Text _textoAudio = null!;
         [SerializeField] private Button _botonAbrirDictamen = null!;
+
+        [Header("En Vivo — Panel Objetivos en Vivo (Margen Izquierdo)")]
+        [SerializeField] private GameObject _panelObjetivos = null!;
+        [SerializeField] private Text _textoTituloObjetivos = null!;
+        [SerializeField] private Button _botonColapsarObjetivos = null!;
+        [SerializeField] private Text _textoBotonColapsarObjetivos = null!;
+        [SerializeField] private GameObject _cuerpoObjetivos = null!;
+        [SerializeField] private Image _barraProgresoObjetivos = null!;
+        [SerializeField] private Text[] _textosFilasObjetivos = new Text[6];
+        [SerializeField] private Text _textoDetalleObjetivoActivo = null!;
+        [SerializeField] private GameObject _placaEvaluacionActiva = null!;
+
+        [Header("En Vivo — Mini Esquema Unifilar AEA [U] (Dirigido por Eventos)")]
+        [SerializeField] private GameObject _panelUnifilar = null!;
+        [SerializeField] private Image _uniLineaRed = null!;
+        [SerializeField] private Image _uniCajaItmGeneral = null!;
+        [SerializeField] private Text _uniTextoItmGeneral = null!;
+        [SerializeField] private Image _uniLineaGenDiff = null!;
+        [SerializeField] private Image _uniCajaDisyuntor = null!;
+        [SerializeField] private Text _uniTextoDisyuntor = null!;
+        [SerializeField] private Image _uniBarraPeine = null!;
+        [SerializeField] private Image[] _uniCajasTermicas = new Image[3];
+        [SerializeField] private Text[] _uniTextosTermicas = new Text[3];
+        [SerializeField] private Image[] _uniLineasCargas = new Image[3];
+        [SerializeField] private Text[] _uniTextosCargas = new Text[3];
 
         [Header("En Vivo — Banner Herramienta Activa y Tarjeta Pista")]
         [SerializeField] private Image _fondoBannerHerramienta = null!;
@@ -109,8 +141,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Text _textoTooltipFuncion = null!;
         [SerializeField] private Text _textoTooltipAccion = null!;
 
-        [Header("Modal Dictamen (5 opciones)")]
-        [SerializeField] private Button[] _botonesDictamen = new Button[5];
+        [Header("Modal Dictamen (6 opciones)")]
+        [SerializeField] private Button[] _botonesDictamen = new Button[6];
         [SerializeField] private Button _botonCancelarDictamen = null!;
         [SerializeField] private Button? _fondoCerrarDictamen;
 
@@ -124,12 +156,16 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Text _textoRutaTelemetria = null!;
         [SerializeField] private Button _botonAbrirCarpeta = null!;
         [SerializeField] private Button _botonReintentarDebriefing = null!;
+        [SerializeField] private Button _botonSiguienteNivel = null!;
         [SerializeField] private Button _botonNuevaSesion = null!;
 
+        private readonly StringBuilder _sbHallazgos = new StringBuilder(512);
         private Canvas? _canvas;
         private ElementoInteractuable220V? _hoverActual;
         private int _ultimoSegundo = -1;
         private float _tiempoRestanteToast;
+        private bool _objetivosColapsados;
+        private bool _unifilarVisible = true;
 
         public bool TieneModalBloqueanteAbierto
         {
@@ -177,6 +213,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _modo.onValueChanged.AddListener(ManejarCambioDropdownBriefing);
             _escenario.onValueChanged.AddListener(ManejarCambioDropdownBriefing);
 
+            if (_botonFlujo220V != null) _botonFlujo220V.onClick.AddListener(AlternarFlujo220V);
+            if (_botonUnifilar != null) _botonUnifilar.onClick.AddListener(AlternarPanelUnifilar);
+            if (_botonColapsarObjetivos != null) _botonColapsarObjetivos.onClick.AddListener(AlternarColapsoObjetivos);
+
             _botonAyuda.onClick.AddListener(AlternarPanelAyuda);
             _botonPista.onClick.AddListener(SolicitarPista);
             _botonReiniciar.onClick.AddListener(ReiniciarSesion);
@@ -201,22 +241,25 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             _botonCancelarDictamen.onClick.AddListener(CerrarModalDictamen);
             if (_fondoCerrarDictamen != null) _fondoCerrarDictamen.onClick.AddListener(CerrarModalDictamen);
-            for (int i = 0; i < _botonesDictamen.Length; i++)
+            for (int i = 0; i < _botonesDictamen.Length && i < CatalogoTextosMonofasico220V.DictamenesModal.Length; i++)
             {
-                int indice = i;
+                DictamenTecnico220V dict = CatalogoTextosMonofasico220V.DictamenesModal[i];
                 if (_botonesDictamen[i] != null)
                 {
-                    _botonesDictamen[i].onClick.AddListener(delegate { ElegirDictamen((DictamenTecnico220V)indice); });
+                    _botonesDictamen[i].onClick.AddListener(delegate { ElegirDictamen(dict); });
                 }
             }
 
             _botonAbrirCarpeta.onClick.AddListener(AbrirCarpeta);
             _botonReintentarDebriefing.onClick.AddListener(ReintentarDesdeDebriefing);
+            if (_botonSiguienteNivel != null) _botonSiguienteNivel.onClick.AddListener(SiguienteNivelDesdeDebriefing);
             _botonNuevaSesion.onClick.AddListener(VolverABriefing);
 
             _controlador.OnSesionIniciada += MostrarEnVivo;
             _controlador.OnEstadoTableroActualizado += RefrescarHudEnVivo;
             _controlador.OnHerramientaCambiada += ManejarHerramientaCambiada;
+            _controlador.OnVisionFlujo220VCambiada += ManejarFlujoCambiado;
+            _controlador.OnObjetivoCompletado += ManejarObjetivoCompletado;
             _controlador.OnMensajeFeedback += MostrarFeedbackYToast;
             _controlador.OnPistaSolicitada += ManejarPistaSolicitada;
             _controlador.OnSesionFinalizada += MostrarCierre;
@@ -234,6 +277,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _botonIniciar.onClick.RemoveListener(IniciarDesdeBriefing);
             _modo.onValueChanged.RemoveListener(ManejarCambioDropdownBriefing);
             _escenario.onValueChanged.RemoveListener(ManejarCambioDropdownBriefing);
+
+            if (_botonFlujo220V != null) _botonFlujo220V.onClick.RemoveListener(AlternarFlujo220V);
+            if (_botonUnifilar != null) _botonUnifilar.onClick.RemoveListener(AlternarPanelUnifilar);
+            if (_botonColapsarObjetivos != null) _botonColapsarObjetivos.onClick.RemoveListener(AlternarColapsoObjetivos);
 
             _botonAyuda.onClick.RemoveListener(AlternarPanelAyuda);
             _botonPista.onClick.RemoveListener(SolicitarPista);
@@ -266,11 +313,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             _botonAbrirCarpeta.onClick.RemoveListener(AbrirCarpeta);
             _botonReintentarDebriefing.onClick.RemoveListener(ReintentarDesdeDebriefing);
+            if (_botonSiguienteNivel != null) _botonSiguienteNivel.onClick.RemoveListener(SiguienteNivelDesdeDebriefing);
             _botonNuevaSesion.onClick.RemoveListener(VolverABriefing);
 
             _controlador.OnSesionIniciada -= MostrarEnVivo;
             _controlador.OnEstadoTableroActualizado -= RefrescarHudEnVivo;
             _controlador.OnHerramientaCambiada -= ManejarHerramientaCambiada;
+            _controlador.OnVisionFlujo220VCambiada -= ManejarFlujoCambiado;
+            _controlador.OnObjetivoCompletado -= ManejarObjetivoCompletado;
             _controlador.OnMensajeFeedback -= MostrarFeedbackYToast;
             _controlador.OnPistaSolicitada -= ManejarPistaSolicitada;
             _controlador.OnSesionFinalizada -= MostrarCierre;
@@ -289,10 +339,9 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 if (seg != _ultimoSegundo)
                 {
                     _ultimoSegundo = seg;
-                    _textoCronometro.text = "TIEMPO  " + FormatearTiempo(seg);
+                    _textoCronometro.text = FormatearCronometro(seg);
                 }
 
-                // Pulso sutil en los botones de escala cuando el tester está abierto en OFF
                 if (_controlador.HerramientaActual == ModoHerramienta220V.TesterMultimetro
                     && _controlador.Multimetro.ModoActual == ModoMultimetro.Off
                     && !_controlador.Multimetro.FusibleQuemado)
@@ -326,12 +375,6 @@ namespace TableroSimulador.Presentation.Monofasico220V
             }
         }
 
-        /// <summary>
-        /// Escape Universal ([Esc] o clic derecho sobre fondo vacío):
-        /// 1. Cierra modales abiertos (Dictamen, Ayuda o Tarjeta Pista).
-        /// 2. Si está en [3] Reemplazar -> vuelve a [1] Mano.
-        /// 3. Si está en [2] Tester -> si hay puntas apoyadas las suelta primero; si no, cierra el tester y vuelve a [1] Mano.
-        /// </summary>
         public void ProcesarEscapeUniversal()
         {
             if (!_controlador.SesionActiva) return;
@@ -388,6 +431,25 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _panelAyudaControles.SetActive(nuevoEstado);
         }
 
+        public void AlternarPanelUnifilar()
+        {
+            if (!_controlador.SesionActiva || _panelUnifilar == null) return;
+            _unifilarVisible = !_unifilarVisible;
+            _panelUnifilar.SetActive(_unifilarVisible);
+            ColorearBotonHerramienta(_botonUnifilar, _unifilarVisible, ColorToolActiva);
+            if (_unifilarVisible)
+            {
+                RefrescarMiniUnifilar();
+            }
+        }
+
+        public void AlternarColapsoObjetivos()
+        {
+            if (!_controlador.SesionActiva) return;
+            _objetivosColapsados = !_objetivosColapsados;
+            RefrescarPanelObjetivos();
+        }
+
         private void CerrarPanelAyuda()
         {
             if (_panelAyudaControles != null) _panelAyudaControles.SetActive(false);
@@ -407,7 +469,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             if (_escenario != null && _textoDescripcionEscenarioBriefing != null)
             {
-                EscenarioMonofasico220V esc = (EscenarioMonofasico220V)Mathf.Clamp(_escenario.value, 0, 2);
+                int idx = Mathf.Clamp(_escenario.value, 0, CatalogoTextosMonofasico220V.NivelesProgresivos.Length - 1);
+                EscenarioMonofasico220V esc = CatalogoTextosMonofasico220V.NivelesProgresivos[idx];
                 _textoDescripcionEscenarioBriefing.text = CatalogoTextosMonofasico220V.ObtenerResumenCotidianoEscenario(esc);
             }
 
@@ -427,7 +490,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 return;
             }
 
-            EscenarioMonofasico220V escenario = (EscenarioMonofasico220V)Mathf.Clamp(_escenario.value, 0, 2);
+            int idx = Mathf.Clamp(_escenario.value, 0, CatalogoTextosMonofasico220V.NivelesProgresivos.Length - 1);
+            EscenarioMonofasico220V escenario = CatalogoTextosMonofasico220V.NivelesProgresivos[idx];
             ModoSimulacion modo = _modo.value == 0 ? ModoSimulacion.Guiado : ModoSimulacion.Evaluacion;
 
             MetadatosSesion meta = new MetadatosSesion(
@@ -441,7 +505,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 modo: modo,
                 escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario),
                 plataforma: Application.platform == RuntimePlatform.Android ? "Quest/OpenXR" : "Desktop",
-                versionSimulador: "2.2.0");
+                versionSimulador: "3.0.0");
 
             _errorInicio.text = string.Empty;
             _controlador.IniciarNuevaSesion(escenario, modo, meta);
@@ -465,10 +529,12 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             MostrarPantalla(_pantallaEnVivo);
             _ultimoSegundo = -1;
+            _objetivosColapsados = false;
+            _unifilarVisible = true;
             _textoCronometro.text = "TIEMPO  00:00";
             _textoOrdenTrabajo.text = CatalogoTextosMonofasico220V.ObtenerOrdenDeTrabajo(_controlador.EscenarioActual);
             MostrarFeedbackYToast(
-                "Sesión iniciada. Usá [1] Mano, [2] Tester o [3] Reemplazar · [H] Ayuda · [Esc] Salir de herramienta.",
+                "Sesión iniciada. [1] Mano · [2] Tester · [3] Reemplazar · [F] Flujo 220V · [U] Unifilar · [H] Ayuda.",
                 EstiloHud.Acento);
             RefrescarHudEnVivo();
         }
@@ -482,9 +548,20 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             ActualizarBannerHerramienta(h);
 
-            if (_botonPista != null)
+            bool esPractica = _controlador.ModoActual == ModoSimulacion.Guiado;
+            if (_botonPista != null) _botonPista.gameObject.SetActive(esPractica);
+            if (_botonFlujo220V != null)
             {
-                _botonPista.gameObject.SetActive(_controlador.ModoActual == ModoSimulacion.Guiado);
+                _botonFlujo220V.gameObject.SetActive(esPractica);
+                ColorearBotonHerramienta(_botonFlujo220V, _controlador.VisionFlujo220VActiva, ColorFlujoActivo);
+            }
+            if (_botonUnifilar != null)
+            {
+                ColorearBotonHerramienta(_botonUnifilar, _unifilarVisible, ColorToolActiva);
+            }
+            if (_panelUnifilar != null)
+            {
+                _panelUnifilar.SetActive(_unifilarVisible);
             }
 
             if (_panelMultimetro != null)
@@ -492,11 +569,175 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _panelMultimetro.SetActive(h == ModoHerramienta220V.TesterMultimetro);
             }
 
+            RefrescarPanelObjetivos();
+            if (_unifilarVisible) RefrescarMiniUnifilar();
             RefrescarPanelMultimetro();
 
             if (_hoverActual != null)
             {
                 ActualizarContenidoTooltip(_hoverActual);
+            }
+        }
+
+        private void RefrescarPanelObjetivos()
+        {
+            if (_panelObjetivos == null) return;
+
+            bool esPractica = _controlador.ModoActual == ModoSimulacion.Guiado;
+            if (_placaEvaluacionActiva != null) _placaEvaluacionActiva.SetActive(!esPractica);
+            if (_botonColapsarObjetivos != null) _botonColapsarObjetivos.gameObject.SetActive(esPractica);
+
+            if (!esPractica)
+            {
+                if (_cuerpoObjetivos != null) _cuerpoObjetivos.SetActive(false);
+                if (_textoTituloObjetivos != null) _textoTituloObjetivos.text = "EVALUACIÓN ACTIVA";
+                return;
+            }
+
+            IReadOnlyList<ObjetivoPractica220V> objetivos = _controlador.Motor.ObjetivosActuales;
+            int total = objetivos.Count;
+            int completados = 0;
+            int indiceActivo = -1;
+
+            for (int i = 0; i < total; i++)
+            {
+                if (objetivos[i].Completado)
+                {
+                    completados++;
+                }
+                else if (indiceActivo < 0)
+                {
+                    indiceActivo = i;
+                }
+            }
+
+            if (_textoTituloObjetivos != null)
+            {
+                _textoTituloObjetivos.text = "OBJETIVOS (" + completados + "/" + total + ") [O]";
+            }
+            if (_textoBotonColapsarObjetivos != null)
+            {
+                _textoBotonColapsarObjetivos.text = _objetivosColapsados ? "[+]" : "[-]";
+            }
+            if (_cuerpoObjetivos != null)
+            {
+                _cuerpoObjetivos.SetActive(!_objetivosColapsados);
+            }
+            if (_objetivosColapsados) return;
+
+            if (_barraProgresoObjetivos != null)
+            {
+                float ratio = total > 0 ? Mathf.Clamp01(completados / (float)total) : 0f;
+                RectTransform rt = _barraProgresoObjetivos.rectTransform;
+                rt.anchorMin = Vector2.zero;
+                rt.anchorMax = new Vector2(ratio, 1f);
+                rt.offsetMin = Vector2.zero;
+                rt.offsetMax = Vector2.zero;
+                _barraProgresoObjetivos.color = completados == total ? EstiloHud.Exito : EstiloHud.Acento;
+            }
+
+            for (int i = 0; i < _textosFilasObjetivos.Length; i++)
+            {
+                Text? fila = _textosFilasObjetivos[i];
+                if (fila == null) continue;
+
+                if (i >= total)
+                {
+                    fila.gameObject.SetActive(false);
+                    continue;
+                }
+
+                fila.gameObject.SetActive(true);
+                ObjetivoPractica220V obj = objetivos[i];
+                if (obj.Completado)
+                {
+                    fila.text = "[✓] " + obj.TituloCorto;
+                    fila.color = EstiloHud.Exito;
+                    fila.fontStyle = FontStyle.Normal;
+                }
+                else if (i == indiceActivo)
+                {
+                    fila.text = "[●] " + obj.TituloCorto;
+                    fila.color = EstiloHud.Acento;
+                    fila.fontStyle = FontStyle.Bold;
+                }
+                else
+                {
+                    fila.text = "[ ] " + obj.TituloCorto;
+                    fila.color = EstiloHud.Secundario;
+                    fila.fontStyle = FontStyle.Normal;
+                }
+            }
+
+            if (_textoDetalleObjetivoActivo != null)
+            {
+                if (indiceActivo >= 0 && indiceActivo < total)
+                {
+                    _textoDetalleObjetivoActivo.text = "SIGUIENTE: " + objetivos[indiceActivo].DetalleTecnico;
+                    _textoDetalleObjetivoActivo.color = EstiloHud.Texto;
+                }
+                else
+                {
+                    _textoDetalleObjetivoActivo.text = "✓ Todos los hitos completados. Presioná 'Emitir Dictamen' para cerrar el nivel.";
+                    _textoDetalleObjetivoActivo.color = EstiloHud.Exito;
+                }
+            }
+        }
+
+        private void RefrescarMiniUnifilar()
+        {
+            if (_panelUnifilar == null || !_panelUnifilar.activeSelf) return;
+
+            EstadoUnifilar220V uni = _controlador.Motor.ObtenerEstadoUnifilar();
+
+            if (_uniLineaRed != null) _uniLineaRed.color = uni.AcometidaEnergizada ? ColorUnifilar220V : ColorUnifilar0V;
+            AplicarNodoUnifilar(_uniCajaItmGeneral, _uniTextoItmGeneral, "ITM C25", uni.EstadoItmGeneral, uni.TramoGeneralADisyuntorEnergizado);
+            if (_uniLineaGenDiff != null) _uniLineaGenDiff.color = uni.TramoGeneralADisyuntorEnergizado ? ColorUnifilar220V : ColorUnifilar0V;
+            AplicarNodoUnifilar(_uniCajaDisyuntor, _uniTextoDisyuntor, "ID 30mA", uni.EstadoDisyuntor, uni.BarraDistribucionEnergizada);
+            if (_uniBarraPeine != null) _uniBarraPeine.color = uni.BarraDistribucionEnergizada ? ColorUnifilar220V : ColorUnifilar0V;
+
+            AplicarRamaUnifilar(0, "C1 IUG", uni.EstadoTermicaC1, uni.SalidaFaseC1Energizada, uni.CargaC1Activa, "Luces");
+            AplicarRamaUnifilar(1, "C2 TUG", uni.EstadoTermicaC2, uni.SalidaFaseC2Energizada, uni.CargaC2Activa, "Tomas");
+            AplicarRamaUnifilar(2, "C3 TUE", uni.EstadoTermicaC3, uni.SalidaFaseC3Energizada, uni.CargaC3Activa, "Taller");
+        }
+
+        private static void AplicarNodoUnifilar(Image? caja, Text? txt, string nombre, EstadoLlave220V estado, bool salidaEnergizada)
+        {
+            if (caja != null)
+            {
+                caja.color = estado == EstadoLlave220V.Disparada
+                    ? ColorUnifilarDisparo
+                    : (salidaEnergizada ? ColorUnifilar220V : ColorUnifilar0V);
+            }
+            if (txt != null)
+            {
+                string sufijo = estado == EstadoLlave220V.Arriba ? "ON" : (estado == EstadoLlave220V.Disparada ? "DISP" : "OFF");
+                txt.text = nombre + " · " + sufijo;
+                txt.color = Color.white;
+            }
+        }
+
+        private void AplicarRamaUnifilar(int idx, string codigo, EstadoLlave220V estado, bool faseEnergizada, bool cargaActiva, string nombreCarga)
+        {
+            if (idx < _uniCajasTermicas.Length && _uniCajasTermicas[idx] != null)
+            {
+                _uniCajasTermicas[idx].color = estado == EstadoLlave220V.Disparada
+                    ? ColorUnifilarDisparo
+                    : (faseEnergizada ? ColorUnifilar220V : ColorUnifilar0V);
+            }
+            if (idx < _uniTextosTermicas.Length && _uniTextosTermicas[idx] != null)
+            {
+                string suf = estado == EstadoLlave220V.Arriba ? "ON" : (estado == EstadoLlave220V.Disparada ? "DISP" : "OFF");
+                _uniTextosTermicas[idx].text = codigo + "\n" + suf;
+            }
+            if (idx < _uniLineasCargas.Length && _uniLineasCargas[idx] != null)
+            {
+                _uniLineasCargas[idx].color = faseEnergizada ? ColorUnifilar220V : ColorUnifilar0V;
+            }
+            if (idx < _uniTextosCargas.Length && _uniTextosCargas[idx] != null)
+            {
+                _uniTextosCargas[idx].text = nombreCarga + "\n" + (cargaActiva ? "220V" : "0V");
+                _uniTextosCargas[idx].color = cargaActiva ? EstiloHud.Exito : EstiloHud.Secundario;
             }
         }
 
@@ -523,7 +764,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _fondoBannerHerramienta.color = FondoBannerIntervencion;
                 if (_bordeBannerHerramienta != null) _bordeBannerHerramienta.color = EstiloHud.Alerta;
                 _textoBannerHerramienta.color = EstiloHud.Alerta;
-                _textoBannerHerramienta.text = "MODO INTERVENCIÓN · Clic en el módulo a reemplazar (¡verificá corte y 0 V antes!) · [Esc] Cancelar";
+                _textoBannerHerramienta.text = "MODO INTERVENCIÓN · Clic en el módulo a reemplazar (¡bajá ITM General y verificá 0 V!) · [Esc] Cancelar";
             }
         }
 
@@ -536,15 +777,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
             ColorearBotonEscala(_botonEscalaContinuidad, m.ModoActual == ModoMultimetro.Continuidad, "Ω CONT.");
 
             bool tienePuntas = m.PuntaNegraFijada.HasValue || m.PuntaRojaActual.HasValue;
-            if (_botonSoltarPuntas != null)
-            {
-                _botonSoltarPuntas.interactable = tienePuntas;
-            }
-
-            if (_botonReemplazarFusible != null)
-            {
-                _botonReemplazarFusible.gameObject.SetActive(m.FusibleQuemado);
-            }
+            if (_botonSoltarPuntas != null) _botonSoltarPuntas.interactable = tienePuntas;
+            if (_botonReemplazarFusible != null) _botonReemplazarFusible.gameObject.SetActive(m.FusibleQuemado);
 
             if (_textoAlertaFusible != null)
             {
@@ -596,6 +830,20 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private void ManejarHerramientaCambiada(ModoHerramienta220V _)
         {
             RefrescarHudEnVivo();
+        }
+
+        private void ManejarFlujoCambiado(bool _)
+        {
+            RefrescarHudEnVivo();
+        }
+
+        private void ManejarObjetivoCompletado(ObjetivoPractica220V objetivo)
+        {
+            if (_controlador.ModoActual == ModoSimulacion.Guiado)
+            {
+                MostrarFeedbackYToast(objetivo.MensajeConfirmacion, EstiloHud.Exito);
+                RefrescarPanelObjetivos();
+            }
         }
 
         private void ManejarPistaSolicitada(string pista, bool concedida)
@@ -657,7 +905,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _textoVeredicto.text = res.ReporteTelemetria.Evaluacion.VeredictoFinal;
             _textoResumenFinal.text = "PUNTAJE FINAL: " + res.PuntajeFinal + " / 100   |   TIEMPO: "
                 + FormatearTiempo((int)res.ReporteTelemetria.DuracionTotalSegundos)
-                + "   |   PISTAS USADAS: " + res.ReporteTelemetria.TotalAyudasSolicitadas
+                + "   |   PISTAS: " + res.ReporteTelemetria.TotalAyudasSolicitadas
                 + "   |   " + CatalogoTextosMonofasico220V.ObtenerNombreEscenario(res.Escenario);
 
             DimensionesDesempeno220V d = res.Dimensiones220V;
@@ -666,12 +914,26 @@ namespace TableroSimulador.Presentation.Monofasico220V
             AsignarDimension(2, "DOMINIO INSTRUMENTAL", d.DominioInstrumental);
             AsignarDimension(3, "EFICIENCIA OPERATIVA", d.EficienciaOperativa);
 
-            StringBuilder sb = new StringBuilder();
+            _sbHallazgos.Clear();
+            IReadOnlyList<ObjetivoPractica220V> hitos = _controlador.Motor.ObjetivosActuales;
+            if (hitos.Count > 0)
+            {
+                _sbHallazgos.AppendLine("HITOS DEL NIVEL:");
+                for (int i = 0; i < hitos.Count; i++)
+                {
+                    _sbHallazgos.Append(hitos[i].Completado ? "✓ " : "✕ ");
+                    _sbHallazgos.AppendLine(hitos[i].TituloCorto);
+                }
+                _sbHallazgos.AppendLine();
+            }
+
+            _sbHallazgos.AppendLine("HALLAZGOS DE EVALUACIÓN:");
             for (int i = 0; i < res.HallazgosTecnicos.Count; i++)
             {
-                sb.AppendLine(res.HallazgosTecnicos[i]);
+                _sbHallazgos.AppendLine(res.HallazgosTecnicos[i]);
             }
-            _textoHallazgos.text = sb.ToString();
+
+            _textoHallazgos.text = _sbHallazgos.ToString();
             _textoHallazgos.rectTransform.sizeDelta = new Vector2(_textoHallazgos.rectTransform.sizeDelta.x, Mathf.Max(190f, _textoHallazgos.preferredHeight + 18f));
 
             _textoRutaTelemetria.text = string.IsNullOrEmpty(rutaJson)
@@ -679,6 +941,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 : "Telemetría JSON v1.0 exportada en:\n" + rutaJson;
 
             _botonAbrirCarpeta.gameObject.SetActive(_controlador.PuedeAbrirCarpetaTelemetria);
+            if (_botonSiguienteNivel != null)
+            {
+                _botonSiguienteNivel.gameObject.SetActive(_controlador.TieneSiguienteNivel);
+            }
         }
 
         private void AsignarDimension(int idx, string titulo, double valor)
@@ -761,9 +1027,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private void SeleccionarMano() { _controlador.EstablecerHerramienta(ModoHerramienta220V.ManoOperar); }
         private void SeleccionarTester() { _controlador.EstablecerHerramienta(ModoHerramienta220V.TesterMultimetro); }
         private void SeleccionarReemplazar() { _controlador.EstablecerHerramienta(ModoHerramienta220V.ReemplazarModulo); }
+        private void AlternarFlujo220V() { _controlador.AlternarVisionFlujo220V(); }
         private void SolicitarPista() { _controlador.SolicitarPista(); }
         private void ReiniciarSesion() { if (_controlador.SesionActiva) _controlador.ReiniciarSesionActual(); }
         private void ReintentarDesdeDebriefing() { _controlador.ReiniciarSesionActual(); }
+        private void SiguienteNivelDesdeDebriefing() { _controlador.IniciarSiguienteNivel(); }
         private void EscalaOff() { _controlador.SeleccionarModoMultimetro(ModoMultimetro.Off); }
         private void EscalaVoltaje() { _controlador.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC); }
         private void EscalaContinuidad() { _controlador.SeleccionarModoMultimetro(ModoMultimetro.Continuidad); }
@@ -774,6 +1042,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private void AbrirCarpeta() { _controlador.AbrirCarpetaTelemetria(); }
         private void VolverABriefing()
         {
+            if (_escenario != null)
+            {
+                _escenario.value = CatalogoTextosMonofasico220V.ObtenerIndiceNivel(_controlador.EscenarioActual);
+                _escenario.RefreshShownValue();
+            }
             ActualizarDescripcionesBriefing();
             MostrarPantalla(_pantallaInicio);
         }
@@ -783,7 +1056,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_textoAudio != null) _textoAudio.text = activo ? "Audio: ON [M]" : "Audio: OFF [M]";
         }
 
-        private static void ColorearBotonHerramienta(Button boton, bool activo, Color colorActivo)
+        private static void ColorearBotonHerramienta(Button? boton, bool activo, Color colorActivo)
         {
             if (boton == null || boton.image == null) return;
             boton.image.color = activo ? colorActivo : EstiloHud.Control;
@@ -802,17 +1075,22 @@ namespace TableroSimulador.Presentation.Monofasico220V
             Text? txt = boton.GetComponentInChildren<Text>(true);
             if (txt != null)
             {
-                txt.text = activo ? ("● " + etiquetaBase) : etiquetaBase;
+                txt.text = activo ? "● " + etiquetaBase : etiquetaBase;
                 txt.color = activo ? EstiloHud.Fondo : EstiloHud.Texto;
                 txt.fontStyle = activo ? FontStyle.Bold : FontStyle.Normal;
             }
         }
 
-        private static string FormatearTiempo(int totalSegundos)
+        private static string FormatearCronometro(int segundosTotales)
         {
-            int mins = totalSegundos / 60;
-            int segs = totalSegundos % 60;
-            return mins.ToString("00") + ":" + segs.ToString("00");
+            return "TIEMPO  " + FormatearTiempo(segundosTotales);
+        }
+
+        private static string FormatearTiempo(int segundosTotales)
+        {
+            int min = Mathf.Max(0, segundosTotales) / 60;
+            int seg = Mathf.Max(0, segundosTotales) % 60;
+            return min.ToString("00") + ":" + seg.ToString("00");
         }
     }
 }

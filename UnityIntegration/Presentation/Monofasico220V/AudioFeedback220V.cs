@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using TableroSimulador.Domain.Enums;
 using TableroSimulador.Domain.Models;
 using TableroSimulador.Domain.Monofasico220V;
 using UnityEngine;
@@ -9,8 +10,8 @@ namespace TableroSimulador.Presentation.Monofasico220V
 {
     /// <summary>
     /// Síntesis de audio industrial procedural (44100 Hz, mono, costo $0) para el Módulo 1:
-    /// clic mecánico de térmica DIN, disparo seco de diferencial, pitido de continuidad 2 kHz,
-    /// chispazo de fusible quemado, zumbido sutil 50 Hz, arco eléctrico y acorde de aprobación.
+    /// clic mecánico de térmica DIN, disparo seco de Disyuntor/cortocircuito, pitido de continuidad 2 kHz,
+    /// chispazo de fusible quemado, zumbido sutil 50 Hz, arco eléctrico, chime suave de objetivo completado (✓) y acorde de aprobación.
     /// </summary>
     public sealed class AudioFeedback220V : MonoBehaviour
     {
@@ -33,6 +34,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private AudioClip? _clipBeepContinuidad;
         private AudioClip? _clipChispazoFusible;
         private AudioClip? _clipArcoElectrico;
+        private AudioClip? _clipObjetivoCompletado;
         private AudioClip? _clipAprobado;
 
         public bool AudioActivo => _audioActivo;
@@ -52,6 +54,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnMedicionRealizada += ManejarMedicion;
                 _controlador.OnFusibleQuemado += ManejarFusibleQuemado;
                 _controlador.OnAccidenteElectrico += ManejarAccidente;
+                _controlador.OnObjetivoCompletado += ManejarObjetivoCompletado;
                 _controlador.OnSesionFinalizada += ManejarSesionFinalizada;
             }
         }
@@ -64,6 +67,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _controlador.OnMedicionRealizada -= ManejarMedicion;
                 _controlador.OnFusibleQuemado -= ManejarFusibleQuemado;
                 _controlador.OnAccidenteElectrico -= ManejarAccidente;
+                _controlador.OnObjetivoCompletado -= ManejarObjetivoCompletado;
                 _controlador.OnSesionFinalizada -= ManejarSesionFinalizada;
             }
 
@@ -96,6 +100,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
             return _audioActivo;
         }
 
+        public void ReproducirChimeObjetivo()
+        {
+            Reproducir(_clipObjetivoCompletado, 0.58f);
+        }
+
         private void AsegurarFuentes()
         {
             AudioSource[] existentes = GetComponents<AudioSource>();
@@ -123,6 +132,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _clipBeepContinuidad = CrearBeepContinuidad2kHz();
             _clipChispazoFusible = CrearChispazoFusible();
             _clipArcoElectrico = CrearArcoElectrico();
+            _clipObjetivoCompletado = CrearChimeObjetivo();
             _clipAprobado = CrearAcordeAprobado();
 
             if (_fuenteZumbido != null) _fuenteZumbido.clip = _clipZumbido50Hz;
@@ -178,6 +188,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
         {
             if (_fuenteZumbido != null && _fuenteZumbido.isPlaying) _fuenteZumbido.Stop();
             Reproducir(_clipArcoElectrico, 1.0f);
+        }
+
+        private void ManejarObjetivoCompletado(ObjetivoPractica220V _)
+        {
+            if (_controlador != null && _controlador.ModoActual == ModoSimulacion.Guiado)
+            {
+                Reproducir(_clipObjetivoCompletado, 0.58f);
+            }
         }
 
         private void ManejarSesionFinalizada(ResultadoEvaluacion220V res, string _)
@@ -285,6 +303,22 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 datos[i] = impacto + arco;
             }
             return ConstruirClip("Proc220_ArcoElectrico", datos);
+        }
+
+        private AudioClip CrearChimeObjetivo()
+        {
+            float dur = 0.28f;
+            int n = (int)(FrecuenciaMuestreo * dur);
+            float[] datos = new float[n];
+            for (int i = 0; i < n; i++)
+            {
+                float t = i / (float)FrecuenciaMuestreo;
+                float e1 = Mathf.Exp(-t * 9.0f);
+                float e2 = t >= 0.06f ? Mathf.Exp(-(t - 0.06f) * 8.0f) : 0f;
+                datos[i] = 0.55f * Mathf.Sin(2f * Mathf.PI * 659.25f * t) * e1
+                    + 0.55f * Mathf.Sin(2f * Mathf.PI * 987.77f * t) * e2;
+            }
+            return ConstruirClip("Proc220_ChimeObjetivo", datos);
         }
 
         private AudioClip CrearAcordeAprobado()

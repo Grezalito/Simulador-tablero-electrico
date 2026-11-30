@@ -6,10 +6,11 @@ using UnityEngine.UI;
 namespace TableroSimulador.Presentation.Monofasico220V
 {
     /// <summary>
-    /// Retroalimentación visual 3D en tiempo real para el Módulo 1 (Tablero Monofásico 220 V):
-    /// palancas animadas con Quaternion.Slerp, ventanas mecánicas rojo/verde/ámbar, insignia DISPARADO del diferencial,
-    /// 3 testigos de carga C1/C2/C3 con subtexto dinámico (220 V · OK / 0 V · APAGADO) y puntas 3D + cables LineRenderer.
-    /// Usa exclusivamente <see cref="MaterialPropertyBlock"/>.
+    /// Retroalimentación visual 3D Zero-GC en tiempo real para el Módulo 1 (Tablero Monofásico 220 V · AEA 90364):
+    /// palancas animadas con Quaternion.Slerp, ventanas mecánicas rojo/verde/ámbar, insignia del Disyuntor,
+    /// 3 testigos de carga C1/C2/C3, Visión Flujo 220 V [F] sobre mallas tubulares de Fase, y Multímetro Físico 3D
+    /// con perilla rotativa, LCD vivo y cables Bézier desde sus jacks COM / VΩ hacia las puntas.
+    /// Usa exclusivamente <see cref="MaterialPropertyBlock"/> pre-alocado.
     /// </summary>
     public sealed class FeedbackVisualTablero220V : MonoBehaviour
     {
@@ -30,10 +31,18 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private static readonly Color ColorBadgeOn = new Color(0.08f, 0.24f, 0.48f, 1f);
         private static readonly Color ColorBadgeOff = new Color(0.08f, 0.44f, 0.22f, 1f);
 
+        private static readonly Color ColorFaseMarronBase = new Color(0.48f, 0.24f, 0.10f, 1f);
+        private static readonly Color ColorFlujo220VBase = new Color(1.0f, 0.56f, 0.12f, 1f);
+        private static readonly Color EmisionFlujo220V = new Color(2.15f, 0.92f, 0.12f, 1f);
+        private static readonly Color ColorLcd3DNormal = new Color(0.68f, 0.98f, 0.72f, 1f);
+        private static readonly Color ColorLcd3DPeligro = new Color(1.0f, 0.34f, 0.28f, 1f);
+
+        private const int SegmentosCableSonda = 10;
+
         [Header("Controlador")]
         [SerializeField] private TableroMonofasicoController? _controlador;
 
-        [Header("5 Módulos DIN (Orden: PiaGeneral, Diferencial, C1, C2, C3)")]
+        [Header("5 Módulos DIN (Orden: ITM General, Disyuntor, C1, C2, C3)")]
         [SerializeField] private Transform[] _pivotesPalancas = new Transform[5];
         [SerializeField] private Renderer[] _ventanasEstado = new Renderer[5];
         [SerializeField] private Transform? _botonTestVisual;
@@ -51,18 +60,33 @@ namespace TableroSimulador.Presentation.Monofasico220V
         [SerializeField] private Text? _textoEstadoTestigoC2;
         [SerializeField] private Text? _textoEstadoTestigoC3;
 
+        [Header("Visión Flujo 220V [F] — Renderers de Tramos de Fase L")]
+        [SerializeField] private Renderer[] _cablesFaseAcometida = new Renderer[0];
+        [SerializeField] private Renderer[] _cablesFaseGeneralADisyuntor = new Renderer[0];
+        [SerializeField] private Renderer[] _cablesFasePeineDistribucion = new Renderer[0];
+        [SerializeField] private Renderer[] _cablesFaseSalidaC1 = new Renderer[0];
+        [SerializeField] private Renderer[] _cablesFaseSalidaC2 = new Renderer[0];
+        [SerializeField] private Renderer[] _cablesFaseSalidaC3 = new Renderer[0];
+
         [Header("21 Puntos de Contacto de Bornes (Orden enum BorneMonofasicoId)")]
         [SerializeField] private Transform[] _puntosBornes = new Transform[21];
 
-        [Header("Puntas 3D y Cables del Multímetro")]
+        [Header("Multímetro Físico 3D y Puntas de Prueba")]
+        [SerializeField] private Transform? _perillaMultimetro3D;
+        [SerializeField] private Text? _textoLcdMultimetro3D;
+        [SerializeField] private Text? _textoSubLcdMultimetro3D;
+        [SerializeField] private Transform? _jackComMultimetro3D;
+        [SerializeField] private Transform? _jackVOhmMultimetro3D;
         [SerializeField] private Transform? _puntaNegra3D;
         [SerializeField] private Transform? _puntaRoja3D;
         [SerializeField] private LineRenderer? _cablePuntaNegra;
         [SerializeField] private LineRenderer? _cablePuntaRoja;
-        [SerializeField] private Vector3 _anclajeCableNegra = new Vector3(0.35f, 1.04f, -0.14f);
-        [SerializeField] private Vector3 _anclajeCableRoja = new Vector3(0.37f, 0.99f, -0.14f);
+        [SerializeField] private Vector3 _anclajeCableNegra = new Vector3(0.41f, 1.13f, -0.05f);
+        [SerializeField] private Vector3 _anclajeCableRoja = new Vector3(0.47f, 1.13f, -0.05f);
 
         private readonly Quaternion[] _rotacionesObjetivo = new Quaternion[5];
+        private readonly Vector3[] _bufferPuntosCable = new Vector3[SegmentosCableSonda];
+        private Quaternion _rotacionObjetivoPerilla = Quaternion.identity;
         private MaterialPropertyBlock? _mpb;
         private Vector3 _posBaseBotonTest;
         private bool _posBaseBotonGuardada;
@@ -84,6 +108,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador != null)
             {
                 _controlador.OnEstadoTableroActualizado += SincronizarVisuales;
+                _controlador.OnVisionFlujo220VCambiada += ManejarFlujo220VCambiado;
                 _controlador.OnSesionIniciada += SincronizarVisualesInmediato;
                 _controlador.OnBotonTestPresionado += ManejarBotonTest;
             }
@@ -95,6 +120,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_controlador != null)
             {
                 _controlador.OnEstadoTableroActualizado -= SincronizarVisuales;
+                _controlador.OnVisionFlujo220VCambiada -= ManejarFlujo220VCambiado;
                 _controlador.OnSesionIniciada -= SincronizarVisualesInmediato;
                 _controlador.OnBotonTestPresionado -= ManejarBotonTest;
             }
@@ -114,6 +140,14 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 }
             }
 
+            if (_perillaMultimetro3D != null)
+            {
+                _perillaMultimetro3D.localRotation = Quaternion.Slerp(
+                    _perillaMultimetro3D.localRotation,
+                    _rotacionObjetivoPerilla,
+                    factor);
+            }
+
             if (_tiempoPulsoBotonTest > 0f && _botonTestVisual != null && _posBaseBotonGuardada)
             {
                 _tiempoPulsoBotonTest = Mathf.Max(0f, _tiempoPulsoBotonTest - Time.deltaTime);
@@ -127,6 +161,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _tiempoPulsoBotonTest = 0.16f;
         }
 
+        private void ManejarFlujo220VCambiado(bool _)
+        {
+            SincronizarFlujo220V();
+        }
+
         private void SincronizarVisualesInmediato()
         {
             SincronizarVisuales();
@@ -136,6 +175,10 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 {
                     _pivotesPalancas[i].localRotation = _rotacionesObjetivo[i];
                 }
+            }
+            if (_perillaMultimetro3D != null)
+            {
+                _perillaMultimetro3D.localRotation = _rotacionObjetivoPerilla;
             }
         }
 
@@ -172,8 +215,87 @@ namespace TableroSimulador.Presentation.Monofasico220V
             ActualizarTestigo(_testigoCargaC2, _textoEstadoTestigoC2, _controlador.CargaC2Activa);
             ActualizarTestigo(_testigoCargaC3, _textoEstadoTestigoC3, _controlador.CargaC3Activa);
 
-            ActualizarPunta3D(_puntaNegra3D, _cablePuntaNegra, _controlador.Multimetro.PuntaNegraFijada, _anclajeCableNegra, -14f, -18f);
-            ActualizarPunta3D(_puntaRoja3D, _cablePuntaRoja, _controlador.Multimetro.PuntaRojaActual, _anclajeCableRoja, -10f, 18f);
+            SincronizarFlujo220V();
+            SincronizarMultimetro3D();
+
+            Vector3 origenNegra = _jackComMultimetro3D != null ? _jackComMultimetro3D.position : _anclajeCableNegra;
+            Vector3 origenRoja = _jackVOhmMultimetro3D != null ? _jackVOhmMultimetro3D.position : _anclajeCableRoja;
+
+            ActualizarPunta3D(_puntaNegra3D, _cablePuntaNegra, _controlador.Multimetro.PuntaNegraFijada, origenNegra, -14f, -18f);
+            ActualizarPunta3D(_puntaRoja3D, _cablePuntaRoja, _controlador.Multimetro.PuntaRojaActual, origenRoja, -10f, 18f);
+        }
+
+        private void SincronizarFlujo220V()
+        {
+            if (_controlador == null) return;
+            bool activo = _controlador.VisionFlujo220VActiva;
+            EstadoUnifilar220V uni = _controlador.Motor.ObtenerEstadoUnifilar();
+
+            AplicarFlujoGrupo(_cablesFaseAcometida, activo && uni.AcometidaEnergizada);
+            AplicarFlujoGrupo(_cablesFaseGeneralADisyuntor, activo && uni.TramoGeneralADisyuntorEnergizado);
+            AplicarFlujoGrupo(_cablesFasePeineDistribucion, activo && uni.BarraDistribucionEnergizada);
+            AplicarFlujoGrupo(_cablesFaseSalidaC1, activo && uni.SalidaFaseC1Energizada);
+            AplicarFlujoGrupo(_cablesFaseSalidaC2, activo && uni.SalidaFaseC2Energizada);
+            AplicarFlujoGrupo(_cablesFaseSalidaC3, activo && uni.SalidaFaseC3Energizada);
+        }
+
+        private void AplicarFlujoGrupo(Renderer[] grupo, bool iluminar220V)
+        {
+            if (grupo == null || grupo.Length == 0) return;
+            Color baseCol = iluminar220V ? ColorFlujo220VBase : ColorFaseMarronBase;
+            Color emiCol = iluminar220V ? EmisionFlujo220V : Color.black;
+
+            for (int i = 0; i < grupo.Length; i++)
+            {
+                if (grupo[i] != null)
+                {
+                    AplicarColorMpb(grupo[i], baseCol, emiCol);
+                }
+            }
+        }
+
+        private void SincronizarMultimetro3D()
+        {
+            if (_controlador == null) return;
+            EstadoMultimetro m = _controlador.Multimetro;
+
+            float anguloZ = m.ModoActual == ModoMultimetro.Off
+                ? 42f
+                : (m.ModoActual == ModoMultimetro.VoltajeAC ? 0f : -42f);
+            _rotacionObjetivoPerilla = Quaternion.Euler(0f, 0f, anguloZ);
+
+            if (_textoLcdMultimetro3D == null) return;
+
+            if (m.FusibleQuemado)
+            {
+                _textoLcdMultimetro3D.text = "FUSE ERR";
+                _textoLcdMultimetro3D.color = ColorLcd3DPeligro;
+                if (_textoSubLcdMultimetro3D != null) _textoSubLcdMultimetro3D.text = "FUSIBLE QUEMADO";
+                return;
+            }
+
+            _textoLcdMultimetro3D.color = ColorLcd3DNormal;
+            if (m.ModoActual == ModoMultimetro.Off)
+            {
+                _textoLcdMultimetro3D.text = "OFF";
+                if (_textoSubLcdMultimetro3D != null) _textoSubLcdMultimetro3D.text = "SELECCIONE ESCALA";
+            }
+            else if (m.UltimaMedicion != null && m.PuntaNegraFijada.HasValue && m.PuntaRojaActual.HasValue)
+            {
+                _textoLcdMultimetro3D.text = m.UltimaMedicion.TextoDisplay;
+                if (_textoSubLcdMultimetro3D != null)
+                {
+                    _textoSubLcdMultimetro3D.text = m.ModoActual == ModoMultimetro.VoltajeAC ? "AC V~ 600V" : "Ω CONTINUIDAD";
+                }
+            }
+            else
+            {
+                _textoLcdMultimetro3D.text = m.ModoActual == ModoMultimetro.VoltajeAC ? "--- V~" : "--- Ω";
+                if (_textoSubLcdMultimetro3D != null)
+                {
+                    _textoSubLcdMultimetro3D.text = m.ModoActual == ModoMultimetro.VoltajeAC ? "LISTO V~ 600V" : "LISTO Ω CONT.";
+                }
+            }
         }
 
         private void ActualizarEtiquetaDiferencial(EstadoLlave220V estado)
@@ -218,7 +340,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             Transform? punta,
             LineRenderer? cable,
             BorneMonofasicoId? borne,
-            Vector3 anclajeSalida,
+            Vector3 anclajeJack3D,
             float anguloX,
             float anguloY)
         {
@@ -246,14 +368,23 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (cable != null)
             {
                 if (!cable.gameObject.activeSelf) cable.gameObject.SetActive(true);
-                Vector3 inicio = punta.TransformPoint(new Vector3(0f, 0f, -0.072f));
-                Vector3 p1 = inicio + new Vector3(0.03f, -0.03f, -0.045f);
-                Vector3 p2 = Vector3.Lerp(p1, anclajeSalida, 0.55f) + new Vector3(0.02f, -0.05f, -0.025f);
-                cable.positionCount = 4;
-                cable.SetPosition(0, inicio);
-                cable.SetPosition(1, p1);
-                cable.SetPosition(2, p2);
-                cable.SetPosition(3, anclajeSalida);
+                Vector3 p0 = punta.TransformPoint(new Vector3(0f, 0f, -0.072f));
+                Vector3 p3 = anclajeJack3D;
+                Vector3 p1 = p0 + new Vector3(0.03f, -0.045f, -0.065f);
+                Vector3 p2 = p3 + new Vector3(-0.04f, -0.085f, -0.055f);
+
+                for (int i = 0; i < SegmentosCableSonda; i++)
+                {
+                    float t = i / (float)(SegmentosCableSonda - 1);
+                    float u = 1f - t;
+                    _bufferPuntosCable[i] = (u * u * u) * p0
+                        + (3f * u * u * t) * p1
+                        + (3f * u * t * t) * p2
+                        + (t * t * t) * p3;
+                }
+
+                cable.positionCount = SegmentosCableSonda;
+                cable.SetPositions(_bufferPuntosCable);
             }
         }
 

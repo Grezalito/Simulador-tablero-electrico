@@ -15,9 +15,9 @@ namespace TableroSimulador.Presentation.Monofasico220V
     }
 
     /// <summary>
-    /// Controlador central de Unity para el Módulo 1 (Tablero Monofásico 220 V ~ 50 Hz).
-    /// Orquesta el motor de dominio puro <see cref="MotorTableroMonofasico"/>, el modo de herramienta activa,
-    /// feedback vivo en español simple y exportación offline de telemetría JSON v1.0.
+    /// Controlador central de Unity para el Módulo 1 (Tablero Monofásico 220 V ~ 50 Hz · AEA 90364).
+    /// Orquesta los 7 niveles del motor <see cref="MotorTableroMonofasico"/>, la visión de Flujo 220 V [F],
+    /// los objetivos en vivo (✓), el multímetro 3D y la exportación offline de telemetría JSON v1.0.
     /// </summary>
     public sealed class TableroMonofasicoController : MonoBehaviour
     {
@@ -28,15 +28,17 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private readonly MotorTableroMonofasico _motor = new MotorTableroMonofasico();
         private ModoHerramienta220V _herramientaActual = ModoHerramienta220V.ManoOperar;
         private MetadatosSesion? _ultimosMetadatos;
-        private EscenarioMonofasico220V _ultimoEscenario = EscenarioMonofasico220V.Practica1_InspeccionYProtecciones;
+        private EscenarioMonofasico220V _ultimoEscenario = EscenarioMonofasico220V.Nivel0_ExploracionYFlujo;
         private ModoSimulacion _ultimoModo = ModoSimulacion.Guiado;
         private string _ultimaRutaJson = string.Empty;
+        private bool _visionFlujo220VActiva;
 
         public MotorTableroMonofasico Motor => _motor;
         public ModoHerramienta220V HerramientaActual => _herramientaActual;
         public bool SesionActiva => _motor.SesionActiva;
         public EscenarioMonofasico220V EscenarioActual => _motor.EscenarioActual;
         public ModoSimulacion ModoActual => _motor.ModoActual;
+        public bool VisionFlujo220VActiva => _visionFlujo220VActiva && _motor.ModoActual == ModoSimulacion.Guiado;
         public EstadoMultimetro Multimetro => _motor.Multimetro;
         public ResultadoEvaluacion220V? UltimoResultado => _motor.UltimoResultado;
         public string UltimaRutaJson => _ultimaRutaJson;
@@ -45,16 +47,19 @@ namespace TableroSimulador.Presentation.Monofasico220V
         public bool CargaC2Activa => _motor.CargaC2Activa;
         public bool CargaC3Activa => _motor.CargaC3Activa;
         public bool PuedeAbrirCarpetaTelemetria => _exportador != null && _exportador.PuedeAbrirCarpeta;
+        public bool TieneSiguienteNivel => CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(_ultimoEscenario).HasValue;
 
         public event Action? OnEstadoTableroActualizado;
         public event Action? OnSesionIniciada;
         public event Action<ModoHerramienta220V>? OnHerramientaCambiada;
+        public event Action<bool>? OnVisionFlujo220VCambiada;
         public event Action<ModuloTablero220V, EstadoLlave220V, bool>? OnLlaveAccionada;
         public event Action<bool>? OnBotonTestPresionado;
         public event Action<ResultadoMedicion>? OnMedicionRealizada;
         public event Action<ResultadoMedicion>? OnFusibleQuemado;
         public event Action<ResultadoIntervencion220V>? OnModuloIntervenido;
         public event Action<RegistroAccidente>? OnAccidenteElectrico;
+        public event Action<ObjetivoPractica220V>? OnObjetivoCompletado;
         public event Action<ResultadoEvaluacion220V, string>? OnSesionFinalizada;
         public event Action<string, Color>? OnMensajeFeedback;
         public event Action<string, bool>? OnPistaSolicitada;
@@ -75,6 +80,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnFusibleQuemado += ManejarFusibleQuemado;
             _motor.OnModuloIntervenido += ManejarModuloIntervenido;
             _motor.OnAccidenteElectrico += ManejarAccidenteElectrico;
+            _motor.OnObjetivoCompletado += ManejarObjetivoCompletado;
             _motor.OnSesionFinalizada += ManejarSesionFinalizada;
         }
 
@@ -86,6 +92,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _motor.OnFusibleQuemado -= ManejarFusibleQuemado;
             _motor.OnModuloIntervenido -= ManejarModuloIntervenido;
             _motor.OnAccidenteElectrico -= ManejarAccidenteElectrico;
+            _motor.OnObjetivoCompletado -= ManejarObjetivoCompletado;
             _motor.OnSesionFinalizada -= ManejarSesionFinalizada;
         }
 
@@ -94,7 +101,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             if (_iniciarAutomaticamenteEnStart && !_motor.SesionActiva)
             {
                 IniciarNuevaSesion(
-                    EscenarioMonofasico220V.Practica1_InspeccionYProtecciones,
+                    EscenarioMonofasico220V.Nivel0_ExploracionYFlujo,
                     ModoSimulacion.Guiado,
                     new MetadatosSesion(simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico, modo: ModoSimulacion.Guiado));
             }
@@ -111,15 +118,36 @@ namespace TableroSimulador.Presentation.Monofasico220V
             _ultimaRutaJson = string.Empty;
 
             _motor.IniciarSesion(escenario, metadatos, modo);
-            _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            // En Nivel 1 arranca en Off para que el alumno practique seleccionar V~ 600V; en el resto arranca listo en V~ 600V
+            if (escenario != EscenarioMonofasico220V.Nivel1_EscuelaMultimetro)
+            {
+                _motor.SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+            }
+
             _herramientaActual = ModoHerramienta220V.ManoOperar;
+            _visionFlujo220VActiva = modo == ModoSimulacion.Guiado && escenario == EscenarioMonofasico220V.Nivel0_ExploracionYFlujo;
 
             OnHerramientaCambiada?.Invoke(_herramientaActual);
+            OnVisionFlujo220VCambiada?.Invoke(VisionFlujo220VActiva);
             OnSesionIniciada?.Invoke();
             OnEstadoTableroActualizado?.Invoke();
         }
 
         public void ReiniciarSesionActual()
+        {
+            IniciarConEscenario(_ultimoEscenario);
+        }
+
+        public void IniciarSiguienteNivel()
+        {
+            EscenarioMonofasico220V? siguiente = CatalogoTextosMonofasico220V.ObtenerSiguienteNivel(_ultimoEscenario);
+            if (siguiente.HasValue)
+            {
+                IniciarConEscenario(siguiente.Value);
+            }
+        }
+
+        private void IniciarConEscenario(EscenarioMonofasico220V escenario)
         {
             MetadatosSesion baseMeta = _ultimosMetadatos ?? new MetadatosSesion(
                 simuladorId: CatalogoTextosMonofasico220V.SimuladorIdMonofasico,
@@ -134,11 +162,58 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 institucionOEmpresa: baseMeta.InstitucionOEmpresa,
                 cohorteOCurso: baseMeta.CohorteOCurso,
                 modo: _ultimoModo,
-                escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(_ultimoEscenario),
+                escenario: CatalogoTextosMonofasico220V.ObtenerNombreEscenario(escenario),
                 plataforma: baseMeta.Plataforma,
                 versionSimulador: baseMeta.VersionSimulador);
 
-            IniciarNuevaSesion(_ultimoEscenario, _ultimoModo, renovados);
+            IniciarNuevaSesion(escenario, _ultimoModo, renovados);
+        }
+
+        public void AlternarVisionFlujo220V()
+        {
+            if (!SesionActiva) return;
+
+            if (_motor.ModoActual != ModoSimulacion.Guiado)
+            {
+                _visionFlujo220VActiva = false;
+                OnMensajeFeedback?.Invoke(
+                    "Modo Evaluación: la vista Flujo 220V [F] está deshabilitada. Medí con el multímetro.",
+                    EstiloHud.Alerta);
+                OnVisionFlujo220VCambiada?.Invoke(false);
+                return;
+            }
+
+            _visionFlujo220VActiva = !_visionFlujo220VActiva;
+            OnVisionFlujo220VCambiada?.Invoke(_visionFlujo220VActiva);
+            OnEstadoTableroActualizado?.Invoke();
+            OnMensajeFeedback?.Invoke(
+                _visionFlujo220VActiva
+                    ? "Visión Flujo 220V [F] ACTIVADA: los cables de Fase L con 220 V reales se iluminan en vivo."
+                    : "Visión Flujo 220V [F] DESACTIVADA.",
+                EstiloHud.Acento);
+        }
+
+        public void AlternarEscalaMultimetroDesde3D()
+        {
+            if (!SesionActiva) return;
+
+            if (_herramientaActual != ModoHerramienta220V.TesterMultimetro)
+            {
+                EstablecerHerramienta(ModoHerramienta220V.TesterMultimetro);
+                if (_motor.Multimetro.ModoActual == ModoMultimetro.Off)
+                {
+                    SeleccionarModoMultimetro(ModoMultimetro.VoltajeAC);
+                }
+                return;
+            }
+
+            ModoMultimetro siguiente = _motor.Multimetro.ModoActual == ModoMultimetro.Off
+                ? ModoMultimetro.VoltajeAC
+                : (_motor.Multimetro.ModoActual == ModoMultimetro.VoltajeAC
+                    ? ModoMultimetro.Continuidad
+                    : ModoMultimetro.Off);
+
+            SeleccionarModoMultimetro(siguiente);
         }
 
         public void EstablecerHerramienta(ModoHerramienta220V herramienta)
@@ -154,10 +229,16 @@ namespace TableroSimulador.Presentation.Monofasico220V
             {
                 if (herramienta == ModoHerramienta220V.ReemplazarModulo)
                 {
-                    if (HayTensionEnTablero())
+                    if (!_motor.EsNivelConSeguridadActiva)
                     {
                         OnMensajeFeedback?.Invoke(
-                            "MODO INTERVENCIÓN: ¡Atención! Aún hay 220 V en el tablero. Cortá la PIA General y verificá 0 V antes de tocar un módulo.",
+                            "Nivel 0 (Exploración): No hay módulos para reemplazar. Practicá con [1] Mano y Flujo 220V [F].",
+                            EstiloHud.Acento);
+                    }
+                    else if (HayTensionEnTablero())
+                    {
+                        OnMensajeFeedback?.Invoke(
+                            "MODO INTERVENCIÓN: ¡Atención! Aún hay 220 V en el tablero. Bajá la ITM General C25 y verificá 0 V antes de tocar un módulo.",
                             EstiloHud.Alerta);
                     }
                     else if (!AlgunModuloVerificadoCeroVolts())
@@ -207,23 +288,21 @@ namespace TableroSimulador.Presentation.Monofasico220V
             EstadoLlave220V estado = _motor.ObtenerEstadoLlave(modulo);
             if (disparo)
             {
-                OnMensajeFeedback?.Invoke(
-                    "¡SALTO DE DIFERENCIAL! Fuga a tierra detectada en una rama energizada.",
-                    EstiloHud.Peligro);
+                OnMensajeFeedback?.Invoke(_motor.UltimoMensajeDiagnostico, EstiloHud.Peligro);
             }
             else if (modulo == ModuloTablero220V.PiaGeneral)
             {
                 OnMensajeFeedback?.Invoke(
                     estado == EstadoLlave220V.Arriba
-                        ? "PIA General: ENERGIZADA (220 V aguas abajo)"
-                        : "PIA General: CORTADA (0 V aguas abajo)",
+                        ? "ITM General C25: ENERGIZADA (220 V en lado carga)"
+                        : "ITM General C25: DESENERGIZADA (0 V en lado carga)",
                     estado == EstadoLlave220V.Arriba ? EstiloHud.Acento : EstiloHud.Exito);
             }
             else
             {
                 OnMensajeFeedback?.Invoke(
                     CatalogoTextosMonofasico220V.ObtenerNombreModulo(modulo)
-                        + (estado == EstadoLlave220V.Arriba ? ": ENERGIZADA (ON)" : ": CORTADA (OFF)"),
+                        + (estado == EstadoLlave220V.Arriba ? ": ENERGIZADO (ON)" : ": DESENERGIZADO (OFF)"),
                     EstiloHud.Acento);
             }
         }
@@ -234,7 +313,6 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             ResultadoIntervencion220V res = _motor.ReemplazarModulo(modulo);
 
-            // Auto-retorno inmediato a [1] MANO tras completar un reemplazo para evitar electrocuciones accidentales
             if (SesionActiva && _herramientaActual != ModoHerramienta220V.ManoOperar)
             {
                 _herramientaActual = ModoHerramienta220V.ManoOperar;
@@ -244,7 +322,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
 
             Color color = res.OcurrioAccidenteFatal
                 ? EstiloHud.Peligro
-                : (res.InfraccionSinVerificarCeroVolts || res.PenalizacionCambiapiezas ? EstiloHud.Alerta : EstiloHud.Exito);
+                : (res.InfraccionSinVerificarCeroVolts || res.PenalizacionCambiapiezas || !res.Exito ? EstiloHud.Alerta : EstiloHud.Exito);
             OnMensajeFeedback?.Invoke(res.Mensaje, color);
         }
 
@@ -255,7 +333,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
             OnBotonTestPresionado?.Invoke(disparo);
             OnMensajeFeedback?.Invoke(
                 disparo
-                    ? "¡Prueba exitosa! El botón Test (T) disparó el Diferencial correctamente."
+                    ? "¡Prueba exitosa! El botón Test (T) disparó el Disyuntor Diferencial correctamente."
                     : _motor.UltimoMensajeDiagnostico,
                 disparo ? EstiloHud.Exito : EstiloHud.Alerta);
         }
@@ -278,7 +356,6 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 EstablecerHerramienta(ModoHerramienta220V.TesterMultimetro);
             }
 
-            // Si ambas puntas ya estaban apoyadas, refrescar lectura inmediata en la nueva escala
             if (SesionActiva
                 && _motor.Multimetro.PuntaNegraFijada.HasValue
                 && _motor.Multimetro.PuntaRojaActual.HasValue)
@@ -377,7 +454,7 @@ namespace TableroSimulador.Presentation.Monofasico220V
                 _motor.ApoyarPuntaRoja(borne);
                 OnMensajeFeedback?.Invoke(
                     "Punta Roja en " + CatalogoTextosMonofasico220V.ObtenerNombreBorne(borne)
-                        + ". Fijá primero la Punta Negra con clic derecho en Neutro o Barra PE.",
+                        + ". Fijá primero la Punta Negra con clic derecho en Neutro o Bornera PAT / PE.",
                     EstiloHud.Alerta);
                 return;
             }
@@ -487,6 +564,11 @@ namespace TableroSimulador.Presentation.Monofasico220V
         private void ManejarAccidenteElectrico(RegistroAccidente accidente)
         {
             OnAccidenteElectrico?.Invoke(accidente);
+        }
+
+        private void ManejarObjetivoCompletado(ObjetivoPractica220V objetivo)
+        {
+            OnObjetivoCompletado?.Invoke(objetivo);
         }
 
         private void ManejarSesionFinalizada(ResultadoEvaluacion220V resultado)
